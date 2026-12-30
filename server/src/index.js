@@ -1,7 +1,7 @@
 const corsOrigin = (request, env) => { const origin = request.headers.get('origin') || ''; return origin === 'null' || origin === 'file://' || origin === 'file:///' || origin === env.APP_ORIGIN ? origin : '' }
 const json = (data, status = 200, origin = '') => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...(origin ? { 'access-control-allow-origin': origin, 'vary': 'Origin' } : {}) } })
 const bytes = value => new TextEncoder().encode(value)
-const token = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '')
+const token = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).split('+').join('-').split('/').join('_').replace(/=+$/, '')
 const digest = async value => {
   const hash = await crypto.subtle.digest('SHA-256', bytes(value))
   return [...new Uint8Array(hash)].map(x => x.toString(16).padStart(2, '0')).join('')
