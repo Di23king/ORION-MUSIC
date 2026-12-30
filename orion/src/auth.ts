@@ -11,11 +11,21 @@ function token() {
 async function request(path: string, init: RequestInit = {}) {
   const headers = new Headers(init.headers)
   headers.set('content-type', 'application/json')
-  const current = token()
+  const current = path === '/api/auth/me' ? token() : ''
   if (current) headers.set('authorization', 'Bearer ' + current)
-  const response = window.orion?.authRequest ? await window.orion.authRequest(path, { method: init.method || 'GET', body: init.body as string | undefined, authorization: current }) : await fetch(API + path, { ...init, headers })
-  const data = response.data || {}
-  if (response.status < 200 || response.status >= 300) throw Error(data.error || 'Сервер авторизации недоступен.')
+  const response = window.orion?.authRequest
+    ? await window.orion.authRequest(path, {
+        method: init.method || 'GET',
+        body: init.body as string | undefined,
+        authorization: current,
+      })
+    : await fetch(API + path, { ...init, headers, redirect: 'error', signal: AbortSignal.timeout(15000) })
+  const data = 'data' in response ? response.data : await response.json().catch(() => ({}))
+  if (response.status === 401 && current && current === token()) logout()
+  if (response.status < 200 || response.status >= 300)
+    throw Error(data?.error || 'Сервер авторизации недоступен.')
+  if (!data?.user?.id || !data.user.username || (!current && !data.token))
+    throw Error('Неполный ответ сервера авторизации.')
   return data
 }
 
@@ -43,7 +53,6 @@ export async function me(): Promise<AuthUser | null> {
     const result = await request('/api/auth/me')
     return result.user as AuthUser
   } catch {
-    localStorage.removeItem(TOKEN_KEY)
     return null
   }
 }
