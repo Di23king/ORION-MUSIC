@@ -43,14 +43,23 @@ jobs:
         shell: pwsh
         run: |
           $out = 'release/ORION-MUSIC'
+          $runtime = 'node_modules/electron/dist'
           New-Item -ItemType Directory -Force $out | Out-Null
           Copy-Item -Recurse -Force orion $out
           Copy-Item -Force package.json $out
           Copy-Item -Force package-lock.json $out
-          New-Item -ItemType Directory -Force "$out/node_modules/electron" | Out-Null
-          Copy-Item -Recurse -Force node_modules/electron/dist "$out/node_modules/electron/dist"
-          Copy-Item -Force node_modules/electron/package.json "$out/node_modules/electron/package.json"
-          Copy-Item -Force node_modules/electron/dist/electron.exe "$out/ORION MUSIC.exe"
+          Copy-Item -Recurse -Force "$runtime/resources" "$out/resources"
+          Copy-Item -Recurse -Force "$runtime/locales" "$out/locales"
+          Copy-Item -Recurse -Force "$runtime/swiftshader" "$out/swiftshader" -ErrorAction SilentlyContinue
+          Copy-Item -Force "$runtime/icudtl.dat" "$out/icudtl.dat"
+          Copy-Item -Force "$runtime/vk_swiftshader.dll" "$out/vk_swiftshader.dll" -ErrorAction SilentlyContinue
+          Copy-Item -Force "$runtime/vk_swiftshader_icd.json" "$out/vk_swiftshader_icd.json" -ErrorAction SilentlyContinue
+          Copy-Item -Force "$runtime/d3dcompiler_47.dll" "$out/d3dcompiler_47.dll" -ErrorAction SilentlyContinue
+          Copy-Item -Force "$runtime/ffmpeg.dll" "$out/ffmpeg.dll" -ErrorAction SilentlyContinue
+          Copy-Item -Force "$runtime/libEGL.dll" "$out/libEGL.dll" -ErrorAction SilentlyContinue
+          Copy-Item -Force "$runtime/libGLESv2.dll" "$out/libGLESv2.dll" -ErrorAction SilentlyContinue
+          Copy-Item -Force "$runtime/LICENSE.electron.txt" "$out/LICENSE.electron.txt" -ErrorAction SilentlyContinue
+          Copy-Item -Force "$runtime/electron.exe" "$out/ORION MUSIC.exe"
           Remove-Item -Recurse -Force "$out/orion/src" -ErrorAction SilentlyContinue
           Remove-Item -Recurse -Force "$out/orion/tests" -ErrorAction SilentlyContinue
           Remove-Item -Recurse -Force "$out/orion/embed" -ErrorAction SilentlyContinue
