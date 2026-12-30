@@ -13,9 +13,9 @@ async function request(path: string, init: RequestInit = {}) {
   headers.set('content-type', 'application/json')
   const current = token()
   if (current) headers.set('authorization', 'Bearer ' + current)
-  const response = await fetch(API + path, { ...init, headers })
-  const data = await response.json().catch(() => ({}))
-  if (!response.ok) throw Error(data.error || 'Сервер авторизации недоступен.')
+  const response = window.orion?.authRequest ? await window.orion.authRequest(path, { method: init.method || 'GET', body: init.body as string | undefined, authorization: current }) : await fetch(API + path, { ...init, headers })
+  const data = response.data || {}
+  if (response.status < 200 || response.status >= 300) throw Error(data.error || 'Сервер авторизации недоступен.')
   return data
 }
 
