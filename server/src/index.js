@@ -8,7 +8,7 @@ const digest = async value => {
 }
 const passwordHash = async (password, salt) => {
   const key = await crypto.subtle.importKey('raw', bytes(password), 'PBKDF2', false, ['deriveBits'])
-  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: bytes(salt), iterations: 210000, hash: 'SHA-256' }, key, 256)
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: bytes(salt), iterations: 100000, hash: 'SHA-256' }, key, 256)
   return btoa(String.fromCharCode(...new Uint8Array(bits)))
 }
 const body = async request => { try { return await request.json() } catch { return {} } }
