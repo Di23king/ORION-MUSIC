@@ -120,7 +120,27 @@ async function start() {
   }
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
   session.defaultSession.setPermissionCheckHandler(() => false)
-  protocol.handle('orion-track', stream)\n  ipcMain.handle('auth:request', async (event, requestPath, options = {}) => {\n    guard(event)\n    const response = await require('electron').net.fetch('https://orion-music-api.orion-music-di23king.workers.dev' + requestPath, { method: options.method || 'GET', headers: { 'content-type': 'application/json', ...(options.authorization ? { authorization: 'Bearer ' + options.authorization } : {}) }, body: options.body })\n    return { status: response.status, data: await response.json().catch(() => ({})) }\n  })
+  protocol.handle('orion-track', stream)
+  ipcMain.handle('auth:request', async (event, requestPath, options = {}) => {
+    guard(event)
+    const profile = requestPath === '/api/auth/me'
+    if (!profile && requestPath !== '/api/auth/register' && requestPath !== '/api/auth/login')
+      throw Error('Недопустимый запрос аккаунта')
+    const response = await require('electron').net.fetch(
+      'https://orion-music-api.orion-music-di23king.workers.dev' + requestPath,
+      {
+        method: profile ? 'GET' : 'POST',
+        redirect: 'error',
+        credentials: 'omit',
+        signal: AbortSignal.timeout(15000),
+        headers: profile
+          ? { authorization: 'Bearer ' + options.authorization }
+          : { 'content-type': 'application/json' },
+        body: profile ? undefined : options.body,
+      },
+    )
+    return { status: response.status, data: await response.json().catch(() => ({})) }
+  })
   ipcMain.handle('music:metadata', async (event, kind, value, id) => {
     guard(event)
     const controller = new AbortController()
