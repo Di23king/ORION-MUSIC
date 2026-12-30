@@ -62,7 +62,6 @@ jobs:
           Copy-Item -Force "$runtime/electron.exe" "$out/ORION MUSIC.exe"
           Remove-Item -Recurse -Force "$out/orion/src" -ErrorAction SilentlyContinue
           Remove-Item -Recurse -Force "$out/orion/tests" -ErrorAction SilentlyContinue
-          Remove-Item -Recurse -Force "$out/orion/embed" -ErrorAction SilentlyContinue
           Compress-Archive -Path "$out/*" -DestinationPath "release/ORION-MUSIC-Windows-portable.zip" -CompressionLevel Optimal
 
       - name: Create GitHub release
