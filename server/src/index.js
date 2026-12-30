@@ -45,7 +45,9 @@ const login = async (request, env) => {
   return createSession(env, user, input.deviceName)
 }
 export default { async fetch(request, env) {
-  const url = new URL(request.url)
+  const origin = corsOrigin(request, env)
+  try {
+    const url = new URL(request.url)
   if (request.method === 'OPTIONS') { const origin = corsOrigin(request, env); return new Response(null, { headers: { ...(origin ? { 'access-control-allow-origin': origin, 'vary': 'Origin' } : {}), 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS' } }) }
   const origin = corsOrigin(request, env)
   if (url.pathname === '/api/auth/register' && request.method === 'POST') { const result = await register(request, env); return new Response(result.body, { status: result.status, headers: { ...Object.fromEntries(result.headers), ...(origin ? { 'access-control-allow-origin': origin, 'vary': 'Origin' } : {}) } }) }
@@ -54,5 +56,8 @@ export default { async fetch(request, env) {
     const current = await session(request, env)
     return current ? json({ user: { id: current.user_id, username: current.username } }, 200, origin) : json({ error: 'Не авторизован.' }, 401, origin)
   }
-  return json({ error: 'Not found' }, 404, origin)
+    return json({ error: 'Not found' }, 404, origin)
+  } catch (error) {
+    return json({ error: 'Ошибка сервера: ' + String(error?.message || 'unknown').slice(0, 200) }, 500, origin)
+  }
 } }
