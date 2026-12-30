@@ -1,4 +1,4 @@
-const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
+const corsOrigin = (request, env) => { const origin = request.headers.get('origin') || ''; return origin === 'null' || origin === env.APP_ORIGIN ? origin : '' }\nconst json = (data, status = 200, origin = '') => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...(origin ? { 'access-control-allow-origin': origin, 'vary': 'Origin' } : {}) } })
 const bytes = value => new TextEncoder().encode(value)
 const token = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '')
 const digest = async value => {
@@ -45,12 +45,12 @@ const login = async (request, env) => {
 }
 export default { async fetch(request, env) {
   const url = new URL(request.url)
-  if (request.method === 'OPTIONS') return new Response(null, { headers: { 'access-control-allow-origin': env.APP_ORIGIN || '*', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS' } })
-  if (url.pathname === '/api/auth/register' && request.method === 'POST') return register(request, env)
-  if (url.pathname === '/api/auth/login' && request.method === 'POST') return login(request, env)
+  if (request.method === 'OPTIONS') { const origin = corsOrigin(request, env); return new Response(null, { headers: { ...(origin ? { 'access-control-allow-origin': origin, 'vary': 'Origin' } : {}), 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,OPTIONS' } }) }
+  const origin = corsOrigin(request, env)\n  if (url.pathname === '/api/auth/register' && request.method === 'POST') { const result = await register(request, env); return new Response(result.body, { status: result.status, headers: { ...Object.fromEntries(result.headers), ...(origin ? { 'access-control-allow-origin': origin, 'vary': 'Origin' } : {}) } }) }
+  if (url.pathname === '/api/auth/login' && request.method === 'POST') { const result = await login(request, env); return new Response(result.body, { status: result.status, headers: { ...Object.fromEntries(result.headers), ...(origin ? { 'access-control-allow-origin': origin, 'vary': 'Origin' } : {}) } }) }
   if (url.pathname === '/api/auth/me' && request.method === 'GET') {
     const current = await session(request, env)
-    return current ? json({ user: { id: current.user_id, username: current.username } }) : json({ error: 'Не авторизован.' }, 401)
+    return current ? json({ user: { id: current.user_id, username: current.username } }, 200, origin) : json({ error: 'Не авторизован.' }, 401, origin)
   }
-  return json({ error: 'Not found' }, 404)
+  return json({ error: 'Not found' }, 404, origin)
 } }
