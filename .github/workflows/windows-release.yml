@@ -1,0 +1,63 @@
+name: ORION MUSIC Windows release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version, for example 1.2.0'
+        required: true
+        default: '1.2.0'
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Build Windows portable package
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Use Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify project
+        run: |
+          npm test
+          npm run check
+          npm run lint
+          npm run build
+
+      - name: Assemble portable application
+        shell: pwsh
+        run: |
+          $out = 'release/ORION-MUSIC'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item -Recurse -Force orion $out
+          Copy-Item -Force package.json $out
+          Copy-Item -Force package-lock.json $out
+          New-Item -ItemType Directory -Force "$out/node_modules/electron" | Out-Null
+          Copy-Item -Recurse -Force node_modules/electron/dist "$out/node_modules/electron/dist"
+          Copy-Item -Force node_modules/electron/package.json "$out/node_modules/electron/package.json"
+          Copy-Item -Force node_modules/electron/dist/electron.exe "$out/ORION MUSIC.exe"
+          Remove-Item -Recurse -Force "$out/orion/src" -ErrorAction SilentlyContinue
+          Remove-Item -Recurse -Force "$out/orion/tests" -ErrorAction SilentlyContinue
+          Remove-Item -Recurse -Force "$out/orion/embed" -ErrorAction SilentlyContinue
+          Compress-Archive -Path "$out/*" -DestinationPath "release/ORION-MUSIC-Windows-portable.zip" -CompressionLevel Optimal
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release/ORION-MUSIC-Windows-portable.zip
