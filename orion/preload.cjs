@@ -4,7 +4,7 @@ const result = (promise) =>
     if (data === null) throw Error('Сервис временно недоступен')
     return data
   })
-contextBridge.exposeInMainWorld('orion', {
+contextBridge.exposeInMainWorld('orion', {\n  authRequest: (path, options) => ipcRenderer.invoke('auth:request', path, options),
   vkList: (id, request) => ipcRenderer.invoke('vk:list', id, request),
   playlistPage: (...args) => ipcRenderer.invoke('youtube:list', ...args),
   youtubeFind: (...args) => ipcRenderer.invoke('youtube:find', ...args),
