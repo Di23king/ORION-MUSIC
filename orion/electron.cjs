@@ -120,7 +120,7 @@ async function start() {
   }
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
   session.defaultSession.setPermissionCheckHandler(() => false)
-  protocol.handle('orion-track', stream)
+  protocol.handle('orion-track', stream)\n  ipcMain.handle('auth:request', async (event, requestPath, options = {}) => {\n    guard(event)\n    const response = await require('electron').net.fetch('https://orion-music-api.orion-music-di23king.workers.dev' + requestPath, { method: options.method || 'GET', headers: { 'content-type': 'application/json', ...(options.authorization ? { authorization: 'Bearer ' + options.authorization } : {}) }, body: options.body })\n    return { status: response.status, data: await response.json().catch(() => ({})) }\n  })
   ipcMain.handle('music:metadata', async (event, kind, value, id) => {
     guard(event)
     const controller = new AbortController()
