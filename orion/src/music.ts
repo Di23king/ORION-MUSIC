@@ -54,7 +54,8 @@ export type Network = {
 }
 declare global {
   interface Window {
-    orion?: {\n      authRequest(path: string, options: { method?: string; body?: string; authorization?: string }): Promise<{ status: number; data: any }>
+    orion?: {
+      authRequest(path: string, options: { method?: string; body?: string; authorization?: string }): Promise<{ status: number; data: any }>
       vkList(
         id: string,
         request: string,
