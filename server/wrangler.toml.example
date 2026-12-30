@@ -1,0 +1,11 @@
+name = "orion-music-api"
+main = "src/index.js"
+compatibility_date = "2026-12-30"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "orion-music"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+[vars]
+APP_ORIGIN = "https://your-orion-domain.example"
