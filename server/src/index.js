@@ -1,4 +1,4 @@
-const corsOrigin = (request, env) => { const origin = request.headers.get('origin') || ''; return origin === 'null' || origin === env.APP_ORIGIN ? origin : '' }
+const corsOrigin = (request, env) => { const origin = request.headers.get('origin') || ''; return origin === 'null' || origin === 'file://' || origin === 'file:///' || origin === env.APP_ORIGIN ? origin : '' }
 const json = (data, status = 200, origin = '') => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...(origin ? { 'access-control-allow-origin': origin, 'vary': 'Origin' } : {}) } })
 const bytes = value => new TextEncoder().encode(value)
 const token = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '')
