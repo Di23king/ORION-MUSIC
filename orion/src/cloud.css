@@ -1,0 +1,352 @@
+.compact-provider {
+  display: none;
+}
+.app section {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.app header,
+.app .search {
+  min-width: 0;
+}
+.discovery .searchTools {
+  padding: 0 0 7px;
+  margin: 0 0 6px;
+}
+.discovery .filterBar {
+  margin: 0;
+}
+.versions button {
+  min-width: 0;
+}
+.versions {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (max-width: 1010px) {
+  .compact-provider {
+    display: inline;
+  }
+}
+#cloud-decks {
+  position: fixed;
+  z-index: 10;
+  bottom: 102px;
+  left: 20px;
+  width: min(410px, 90vw);
+  border-radius: 16px;
+  padding: 0 12px 12px;
+  background: var(--panel);
+  box-shadow: 0 12px 42px #0005;
+  border: 1px solid var(--border);
+  visibility: hidden;
+  pointer-events: none;
+}
+#cloud-decks.open {
+  visibility: visible;
+  pointer-events: auto;
+}
+.cloud-frame {
+  width: 100%;
+  height: 166px;
+  display: none;
+  border: 0;
+  border-radius: 10px;
+}
+.cloud-frame.current {
+  display: block;
+}
+.cloud-tools,
+.fade-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.cloud-tools {
+  height: 44px;
+}
+.cloud-tools b,
+.fade-heading strong {
+  margin-right: auto;
+}
+.try-version,
+.service,
+.fading,
+.fade-heading span {
+  color: var(--tint);
+  font-weight: 600;
+}
+.details .service {
+  display: block;
+  padding: 0;
+  text-align: left;
+  font-size: 11px;
+  width: fit-content;
+}
+.details .track {
+  gap: 2px;
+  min-width: 0;
+}
+.details .versions-menu {
+  margin-left: auto;
+}
+.art-toggle {
+  padding: 0;
+  flex-shrink: 0;
+  border-radius: 10px;
+}
+.art-toggle:hover {
+  outline: 2px solid var(--tint);
+}
+.details .versions-menu + .heart {
+  margin-left: -9px;
+}
+.warning {
+  max-width: min(660px, 92vw);
+  width: max-content;
+  z-index: 12;
+}
+.warning button {
+  flex-shrink: 0;
+}
+.origin {
+  min-width: 94px;
+}
+.fade-settings {
+  border: 1px solid var(--border);
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--active);
+  margin-bottom: 18px;
+}
+.fade-heading {
+  margin-bottom: 10px;
+  font-size: 15px;
+}
+.fade-settings p {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--label);
+  margin: 10px 0 0;
+}
+.fade-settings .preset-list {
+  margin: 8px 0;
+  gap: 6px;
+}
+.fade-settings .preset-list button {
+  flex: 1;
+}
+.fade-settings label > span:first-child,
+.fade-settings label > output {
+  display: none;
+}
+@media (max-width: 1020px) {
+  .details {
+    gap: 6px;
+  }
+  .details .cover {
+    height: 43px;
+    width: 43px;
+  }
+  .details .versions-menu + .heart {
+    margin-left: -5px;
+  }
+}
+
+.fade-settings .mix-param {
+  width: 100%;
+  margin: 0;
+}
+.fade-settings input {
+  width: 100%;
+}
+.details .track .fading {
+  color: var(--tint);
+  font-size: 11px;
+}
+
+.network-settings {
+  display: grid;
+  gap: 14px;
+  padding: 18px 22px 22px;
+}
+.net-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+}
+.net-top button {
+  font-size: 12px;
+  flex-shrink: 0;
+  gap: 6px;
+  padding: 4px 0;
+}
+.net-info {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+  user-select: text;
+}
+.net-info > div {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 12px;
+  font-size: 12px;
+}
+.net-info > div + div {
+  border-top: 1px solid var(--line);
+}
+.net-info span,
+.network-settings small {
+  font-size: 12px;
+  color: var(--dim);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.net-info strong,
+.net-info b {
+  font-weight: 550;
+}
+.net-info strong {
+  color: var(--dim);
+  text-align: right;
+  font-size: 11px;
+  max-width: 145px;
+  overflow-wrap: anywhere;
+}
+.net-info [data-state='ok'] {
+  color: var(--tint);
+}
+.net-info [data-state='error'] {
+  color: color-mix(in srgb, #ff5c70 63%, var(--text));
+}
+.net-top .net-check,
+.net-top .net-apply,
+.net-top select,
+.net-top input {
+  background: var(--base);
+  border-radius: 10px;
+  padding: 9px 10px;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  border: 1px solid var(--border);
+}
+.net-top select {
+  flex: 1;
+}
+.net-top label {
+  color: var(--dim);
+  font-size: 13px;
+}
+.net-top input {
+  width: 66px;
+  margin-left: 3px;
+}
+.net-top .net-apply,
+.net-top .net-check:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.net-proxy {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 10px;
+}
+.net-top button:disabled {
+  cursor: default;
+}
+.lookup-stats,
+.direct-play {
+  display: grid;
+  gap: 6px;
+}
+.lookup-stats {
+  font-size: 12px;
+  color: var(--label);
+  padding: 11px 13px;
+  background: var(--selected);
+  border-radius: 11px;
+}
+.lookup-stats b {
+  color: var(--text);
+}
+.direct-play {
+  padding-bottom: 2px;
+}
+.direct-play > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 3px;
+}
+.direct-play button {
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--active);
+  color: var(--tint);
+  padding: 9px 12px;
+}
+.direct-play button:hover {
+  background: var(--tint);
+  color: var(--on-accent);
+}
+details.net-proxy {
+  display: block;
+}
+.net-proxy summary {
+  font-weight: 550;
+  cursor: pointer;
+}
+.net-proxy[open] .net-top {
+  margin: 12px 0;
+}
+.network-settings.sound-scroll {
+  display: flex;
+  flex-direction: column;
+}
+.network-settings > * {
+  flex-shrink: 0;
+}
+.app header .search {
+  flex: 1;
+  min-width: 0;
+  margin-right: auto;
+}
+.source-select {
+  background: var(--base);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 12px;
+  padding: 0 10px;
+  height: 40px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.source-select:focus-visible {
+  outline: 2px solid var(--tint);
+  outline-offset: 2px;
+}
+/* SoundCloud widget rendering fix */
+#cloud-decks .cloud-frame {
+    display: block;
+    width: 386px;
+    height: 166px;
+}
+
+#cloud-decks .cloud-frame:not(.current) {
+    position: absolute;
+    visibility: hidden;
+    pointer-events: none;
+}
+
+#cloud-decks .cloud-frame.current {
+    position: relative;
+    width: 100%;
+}

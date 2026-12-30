@@ -1,0 +1,37 @@
+{
+  "name": "orion-music",
+  "private": true,
+  "version": "1.1.1",
+  "type": "module",
+  "scripts": {
+    "dev": "vite orion",
+    "build": "tsc -p orion && vite build orion",
+    "lint": "oxlint orion/src orion/embed orion/*.cjs",
+    "preview": "vite preview orion",
+    "desktop": "vite build orion && electron .",
+    "test": "node --test orion/tests/{catalog,dual,imports,lookup,queue,recovery,search,sounds,player,local,experience}.cjs",
+    "check": "node orion/tests/live/check-js.cjs"
+  },
+  "dependencies": {
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zustand": "^5.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/devtools": "^0.9.2",
+    "@vitejs/devtools-rolldown": "^0.9.2",
+    "@vitejs/devtools-vite": "^0.9.2",
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^10.1.0",
+    "electron": "github:castlabs/electron-releases#v45.5.0+wvcus",
+    "oxlint": "^1.98.0",
+    "typescript": "~7.1.2",
+    "vite": "^8.4.5",
+    "wait-on": "^9.5.1"
+  },
+  "main": "orion/electron.cjs"
+}

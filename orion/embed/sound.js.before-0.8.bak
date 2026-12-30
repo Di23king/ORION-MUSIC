@@ -1,0 +1,47 @@
+const id = new URLSearchParams(location.search).get('id')
+const post = (event, extras = {}) => parent.postMessage({ orionSound: id, event, ...extras }, '*')
+if (!/^[1-9]\d{0,14}$/.test(id) || !window.SC?.Widget) {
+  post('service')
+} else {
+  const iframe = document.createElement('iframe')
+  const params = new URLSearchParams({
+    url: 'https://api.soundcloud.com/tracks/' + id,
+    single_active: 'false',
+    auto_play: 'false',
+    color: '#805cce',
+    show_artwork: 'false',
+    show_user: 'true',
+    show_comments: 'false',
+    show_reposts: 'false',
+  })
+  iframe.title = 'SoundCloud'
+  iframe.allow = 'autoplay; encrypted-media'
+  iframe.src = 'https://w.soundcloud.com/player/?' + params
+  document.body.append(iframe)
+  const w = SC.Widget(iframe),
+    events = SC.Widget.Events
+  let ready = false
+  const getTime = () => w.getDuration((ms) => post('duration', { value: ms / 1000 }))
+  w.bind(events.READY, () => {
+    ready = true
+    post('ready')
+    getTime()
+  })
+  w.bind(events.ERROR, () => post('error'))
+  w.bind(events.PLAY, () => {
+    post('play')
+    getTime()
+  })
+  w.bind(events.PAUSE, () => post('pause'))
+  w.bind(events.FINISH, () => post('end'))
+  w.bind(events.PLAY_PROGRESS, (e) => post('progress', { value: e.currentPosition / 1000 }))
+  w.bind(events.SEEK, (e) => post('seek', { value: e.currentPosition / 1000 }))
+  addEventListener('message', (e) => {
+    if (!ready || e.source !== parent || e.data?.orionSound !== id) return
+    const { action, value } = e.data
+    if (action === 'play') w.play()
+    if (action === 'pause') w.pause()
+    if (action === 'volume' && Number.isFinite(value)) w.setVolume(Math.max(0, Math.min(100, value * 100)))
+    if (action === 'seek' && Number.isFinite(value)) w.seekTo(Math.max(0, Math.round(value * 1000)))
+  })
+}

@@ -1,0 +1,970 @@
+import { useState, useEffect, useRef, useMemo } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  ArrowRight,
+  ArrowUpDown,
+  AudioLines,
+  Check,
+  ChevronRight,
+  CirclePlus,
+  Clock3,
+  FolderOpen,
+  Ellipsis,
+  Heart,
+  House,
+  Settings2,
+  SlidersVertical,
+  LoaderCircle,
+  ListMusic,
+  ListPlus,
+  Music2,
+  Orbit,
+  Pause,
+  Play,
+  Plus,
+  Search,
+  SkipBack,
+  SkipForward,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react'
+import {
+  restoreLibrary,
+  isAlternate,
+  mix,
+  provider,
+  time,
+  toggle,
+  unique,
+  type Playlist,
+  type Track,
+} from './music'
+import { Preferences, useAppearance, Visual } from './appearance'
+import { SearchTools } from './SearchTools'
+import './style.css'
+import './appearance.css'
+import { Settings, SoundPanel, NetworkPanel, type Panel } from './Settings'
+import { Player, empty } from './player'
+import { initial, safeSound } from './sound'
+import './sound.css'
+import { buildMatcher, normalize, type Song } from './discovery'
+import { searchSources, allowed, pick as pickTrack, identify, type Mode } from './sources'
+import { fromSong } from './ranking'
+import './cloud.css'
+import { Discovery, Options } from './ArtistDiscovery'
+
+function useStored<T>(key: string, initial: T): [T, React.Dispatch<React.SetStateAction<T>>] {
+  const [value, set] = useState<T>(() => {
+    try {
+      const raw = localStorage.getItem('orion1.' + key)
+      const value = raw ? (JSON.parse(raw) ?? initial) : initial
+      const restored = restoreLibrary<T>(key, value)
+      if (raw && restored !== value && JSON.stringify(restored) !== raw) {
+        const backup = 'orion1.backup05.' + key
+        if (!localStorage.getItem(backup)) {
+          try {
+            localStorage.setItem(backup, raw)
+          } catch {
+            console.warn('Недостаточно места для копии коллекции')
+          }
+        }
+      }
+      return restored
+    } catch {
+      return initial
+    }
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem('orion1.' + key, JSON.stringify(value))
+    } catch {
+      console.warn('Хранилище недоступно')
+    }
+  }, [key, value])
+  return [value, set]
+}
+
+function Cover({ track }: { track: Track }) {
+  const [bad, setBad] = useState('')
+  const hue = 182 + (((track.title.charCodeAt(0) || 0) * 13 + track.title.length * 23) % 156)
+  return (
+    <span
+      className="cover"
+      style={{
+        background: 'linear-gradient(142deg,hsl(' + hue + ' 66% 57%), hsl(' + (hue + 42) + ' 41% 20%))',
+      }}
+    >
+      <Music2 size={19} />
+      {track.cover && bad !== track.cover ? (
+        <img alt="" src={track.cover} onError={() => setBad(track.cover!)} loading="lazy" decoding="async" />
+      ) : null}
+    </span>
+  )
+}
+function Slider({
+  label,
+  value,
+  max,
+  onChange,
+}: {
+  label: string
+  value: number
+  max: number
+  onChange: (v: number) => void
+}) {
+  return (
+    <input
+      type="range"
+      min="0"
+      max={max || 1}
+      step=".01"
+      aria-label={label}
+      disabled={!max}
+      value={Math.min(max, value)}
+      style={{ '--progress': (max ? (value / max) * 100 : 0) + '%' } as React.CSSProperties}
+      onChange={(e) => onChange(Number(e.target.value))}
+    />
+  )
+}
+
+function App() {
+  const { look, setLook } = useAppearance()
+  const [panel, setPanel] = useState<Panel>(null)
+  const [storedSound, setSound] = useStored('sound', initial)
+  const sound = useMemo(() => safeSound(storedSound), [storedSound])
+  const [pitchError, setPitchError] = useState(false)
+  const [hide, setHide] = useStored('hideAlternates', true)
+  const [view, setView] = useState('home')
+  const [search, setSearch] = useState('')
+  const [query, setQuery] = useState('')
+  const [dockTop, setDockTop] = useState(false)
+  const [onlineSource, setOnlineSource] = useStored<Mode>('onlineSource', 'auto')
+  const [refresh, setRefresh] = useState(0)
+  const [trend, setTrend] = useStored<Track[]>('ruChart', [])
+  const [hits, setHits] = useState<Track[]>([])
+  const [searching, setSearching] = useState(false)
+  const [noResults, setNoResults] = useState('')
+  const [cloudFailed, setCloudFailed] = useState(false)
+  const [alternates, setAlternates] = useState<{ song: Song; track: Track; list: Track[] }>()
+  const [loading, setLoading] = useState(true)
+  const [offline, setOffline] = useState('')
+  const [songs, setSongs] = useState<Track[]>([])
+  const [likes, setLikes] = useStored<Track[]>('favorites', [])
+  const [recent, setRecent] = useStored<Track[]>('recent', [])
+  const [lists, setLists] = useStored<Playlist[]>('playlists', [])
+  const [volume, setVolume] = useStored('volume', 0.72)
+  const [muted, setMuted] = useState(false)
+  const [modal, setModal] = useState<Track | 'new' | null>(null)
+  const [name, setName] = useState('')
+  const [now, setNow] = useState(empty)
+  const { queue, current, playing, buffering, pos, duration } = now
+  const [warning, setWarning] = useState('')
+  const [player] = useState(
+    () =>
+      new Player({
+        change: setNow,
+        warn: setWarning,
+        history: (t) => {
+          if (t.direct) t = { ...t, direct: undefined }
+          setRecent((prev) => unique([t, ...prev]).slice(0, 80))
+          // Save a match after the player confirms playback.
+          if ((!t.cloud && !t.video) || !t.lookup) return
+          const update = (tracks: Track[]) =>
+            tracks.map((item) =>
+              item.id === t.id && !item.local
+                ? {
+                    ...item,
+                    cloud: t.cloud,
+                    video: t.video,
+                    engine: t.engine,
+                    lookup: item.lookup ?? t.lookup,
+                    uploader: t.uploader,
+                    official: t.official,
+                    cover: t.cover,
+                    duration: t.duration,
+                  }
+                : item,
+            )
+          setLikes(update)
+          setLists((prev) => prev.map((l) => ({ ...l, tracks: update(l.tracks) })))
+        },
+        pitchError: () => {
+          setPitchError(true)
+          setWarning('Питч недоступен. Остальные настройки работают.')
+        },
+      }),
+  )
+  useEffect(() => () => player.dispose(), [player])
+  useEffect(() => player.configSound(sound), [player, sound])
+  useEffect(() => player.setVolume(muted ? 0 : volume), [player, muted, volume])
+  const main = useRef<HTMLElement>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const focus = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
+  const isLiked = (t: Track) => likes.some((a) => a.id === t.id)
+  const selected = lists.find((l) => l.id === view)
+  const library = useMemo(
+    () => unique([...songs, ...likes, ...lists.flatMap((l) => l.tracks)]),
+    [songs, likes, lists],
+  )
+  const results = useMemo(() => {
+    const terms = normalize(query).split(' ').filter(Boolean)
+    const matched = unique([...library, ...recent.filter((t) => t.cloud || t.video)]).filter((t) => {
+      if (!allowed(t, onlineSource)) return false
+      const text = normalize(t.artist + ' ' + t.title)
+      return terms.every((token) => text.includes(token))
+    })
+    const saved = new Set(library.map((t) => t.id))
+    const all = unique([...matched, ...hits])
+    const visible = hide ? all.filter((t) => saved.has(t.id) || !isAlternate(t)) : all
+    return { visible, hidden: all.length - visible.length }
+  }, [library, recent, query, hide, hits, onlineSource])
+  useEffect(() => {
+    if (view !== 'search' || !query) return
+    let stale = false
+    setHits([])
+    setSearching(true)
+    setCloudFailed(false)
+    setNoResults('')
+    searchSources(query, onlineSource, (ts) => {
+      if (!stale) setHits(ts)
+    })
+      .then((ts) => {
+        if (!stale && !ts.length) setNoResults('Нет подходящих записей. Уточни название или смени источник.')
+      })
+      .catch(() => {
+        if (!stale) setCloudFailed(true)
+      })
+      .finally(() => {
+        if (!stale) setSearching(false)
+      })
+    return () => {
+      stale = true
+    }
+  }, [view, query, refresh, onlineSource])
+  const chartRows = useMemo(() => {
+    const local = buildMatcher(songs)
+    const known = unique([...recent, ...library]).filter(
+      (t) => (t.cloud || t.video) && allowed(t, onlineSource),
+    )
+    const played = new Map(known.map((t) => [t.id, t]))
+    return trend.map((t) => {
+      if (!t.lookup) return t
+      const file = local(t.lookup)
+      if (file) return file
+      const saved = played.get(t.id) ?? pickTrack(t.lookup, known, onlineSource)
+      return saved
+        ? {
+            ...t,
+            cloud: saved.cloud,
+            video: saved.video,
+            engine: saved.engine,
+            duration: saved.duration,
+            cover: saved.cover,
+            uploader: saved.uploader,
+            official: saved.official,
+          }
+        : t
+    })
+  }, [songs, recent, trend, library, onlineSource])
+  const useCollection = !!offline && !trend.length
+  const rows =
+    selected?.tracks ??
+    (view === 'home'
+      ? useCollection
+        ? unique([...likes, ...recent, ...songs]).slice(0, 12)
+        : chartRows
+      : view === 'search'
+        ? results.visible
+        : view === 'files'
+          ? songs
+          : view === 'likes'
+            ? likes
+            : view === 'history'
+              ? recent
+              : queue)
+  const title =
+    selected?.name ??
+    (
+      {
+        home: useCollection ? 'Твоя коллекция' : 'Чарт России',
+        files: 'На компьютере',
+        likes: 'Избранное',
+        history: 'Недавние',
+        search: 'Поиск',
+        queue: 'Очередь',
+      } as Record<string, string>
+    )[view]
+
+  useEffect(() => {
+    window.orion
+      ?.list()
+      .then(setSongs)
+      .catch(() => setWarning('Не удалось открыть список файлов.'))
+  }, [])
+  useEffect(() => {
+    main.current?.scrollTo(0, 0)
+  }, [view, query])
+  useEffect(() => {
+    if (modal) dialog.current?.showModal()
+    else dialog.current?.close()
+  }, [modal])
+  useEffect(() => {
+    if (view !== 'home') return
+    let stale = false
+    setLoading(true)
+    setOffline('')
+    const request = window.orion?.chart() ?? Promise.reject()
+    request
+      .then((songs) => {
+        if (!stale) setTrend(songs.map(fromSong))
+      })
+      .catch(() => {
+        if (!stale) setOffline('Не удалось обновить чарт.')
+      })
+      .finally(() => {
+        if (!stale) setLoading(false)
+      })
+    return () => {
+      stale = true
+    }
+  }, [view, refresh])
+
+  async function pick() {
+    if (!window.orion) {
+      setWarning('Для выбора файлов запусти приложение через npm run desktop.')
+      return
+    }
+    if (busy) return
+    setBusy(true)
+    try {
+      const picked = await window.orion.pick()
+      if (picked.length) {
+        setSongs((s) => unique([...picked, ...s]))
+        setView('files')
+        setWarning('')
+      }
+    } catch {
+      setWarning('Не удалось добавить файлы. Проверь доступ к папке.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  function play(t: Track | undefined, l: Track[]) {
+    setExpanded(false)
+    player.play(t, l)
+  }
+  function move(delta: number) {
+    player.step(now, delta)
+  }
+  function pause() {
+    player.toggle(now, rows)
+  }
+  function submitQuery(q: string) {
+    const value = q.trim().slice(0, 150)
+    if (!value) return
+    setHits([])
+    setCloudFailed(false)
+    setSearching(true)
+    setSearch(value)
+    setQuery(value)
+    setRefresh((n) => n + 1)
+    setView('search')
+  }
+  function open(t: Track | 'new') {
+    setName('')
+    setModal(t)
+  }
+  function create() {
+    if (!name.trim() || !modal) return
+    const list = { id: crypto.randomUUID(), name: name.trim(), tracks: modal === 'new' ? [] : [modal] }
+    setLists((a) => [list, ...a])
+    setModal(null)
+    if (modal === 'new') setView(list.id)
+  }
+  function heart(t: Track) {
+    const on = isLiked(t)
+    return (
+      <button
+        className={'icon heart ' + (on ? 'liked' : '')}
+        title={on ? 'Убрать из избранного' : 'В избранное'}
+        onClick={() => setLikes((prev) => toggle(prev, t))}
+      >
+        <Heart size={18} fill={on ? 'currentColor' : 'none'} />
+      </button>
+    )
+  }
+  const nav = (id: string, label: string, icon: React.ReactNode, count?: number) => (
+    <button key={id} className={'nav ' + (view === id ? 'active' : '')} onClick={() => setView(id)}>
+      {icon}
+      <span>{label}</span>
+      {!!count && <small>{count}</small>}
+    </button>
+  )
+  const hasMix = library.length + recent.length + trend.length > 0
+  const running = playing || buffering
+  const online = !!current && !current.local
+  const [expanded, setExpanded] = useState(false)
+  useEffect(() => {
+    setExpanded(false)
+  }, [current?.id])
+  function showCloud() {
+    if (now.issue || !current?.cloud) {
+      alternateSong()
+      return
+    }
+    setExpanded((v) => !v)
+  }
+  const waiting = (view === 'home' && loading) || (view === 'search' && (searching || cloudFailed))
+  const alternateSong = () => {
+    if (!current) return
+    setAlternates({
+      track: current,
+      list: queue,
+      song: identify(current),
+    })
+  }
+
+  const offered = useRef<Track[] | undefined>(undefined)
+  useEffect(() => {
+    // Offer manual choices once for an explicit play, never interrupt a running queue.
+    if (!now.alternatives?.length || now.alternatives === offered.current) return
+    offered.current = now.alternatives
+    if (now.issue && current && !panel && !modal && !alternates && !playing)
+      setAlternates({ track: current, list: queue, song: identify(current) })
+  }, [now.alternatives, now.issue, current, queue, panel, modal, alternates, playing])
+  const trackList = (
+    <>
+      <div className="heading">
+        <h2 title={view === 'search' ? query : title}>{view === 'search' ? 'Найденные треки' : title}</h2>
+        {view === 'home' && !useCollection ? (
+          <span className="meta">Apple Music{offline ? ' · сохранённый чарт' : ''}</span>
+        ) : (
+          <span className="meta">{rows.length}</span>
+        )}
+        {!!rows.length && view !== 'home' && (
+          <button className="mini" onClick={() => play(rows[0], rows)}>
+            <Play size={14} fill="currentColor" />
+            Слушать
+          </button>
+        )}
+      </div>
+      {view === 'search' && <SearchTools hide={hide} setHide={setHide} hidden={results.hidden} />}
+      {view === 'search' && searching && (
+        <p className="pending">
+          <LoaderCircle className="spin" size={15} />
+          Ищем треки…
+        </p>
+      )}
+      {view === 'search' && noResults && !searching && !cloudFailed && (
+        <div className="feedback">
+          {noResults}
+          <button onClick={() => setPanel('network')}>Подключение</button>
+        </div>
+      )}
+      {view === 'search' && cloudFailed && (
+        <div className="feedback">
+          Сервис поиска не ответил.<button onClick={() => setPanel('network')}>Подключение</button>
+          <button onClick={() => setRefresh((n) => n + 1)}>Повторить</button>
+        </div>
+      )}
+      {view === 'home' && offline && (
+        <div className="feedback">
+          {offline} Поиск по названию работает отдельно.
+          <button onClick={() => setRefresh((n) => n + 1)}>Повторить</button>
+        </div>
+      )}
+      {view === 'home' && loading && !rows.length && <div className="info">Загружаем чарт…</div>}
+      {!rows.length && !waiting && (
+        <div className="empty">
+          <Music2 size={32} />
+          <h3>
+            {view === 'search'
+              ? results.hidden > 0
+                ? 'Все совпадения скрыты фильтром'
+                : 'Попробуй другое название или исполнителя'
+              : view === 'files'
+                ? 'Добавь музыку с компьютера'
+                : view === 'likes'
+                  ? 'Нажми на сердечко рядом с треком'
+                  : view === 'history'
+                    ? 'Здесь появятся прослушанные треки'
+                    : view === 'queue'
+                      ? 'Включи первый трек'
+                      : selected
+                        ? 'Добавь треки кнопкой «+» в списке музыки'
+                        : 'Пока нет доступных треков'}
+          </h3>
+          <button
+            className="add"
+            onClick={() => {
+              if (view === 'search' && results.hidden > 0) setHide(false)
+              else if (view === 'files') pick()
+              else focus.current?.focus()
+            }}
+          >
+            {view === 'files'
+              ? 'Выбрать файлы'
+              : view === 'search' && results.hidden > 0
+                ? 'Показать все треки'
+                : 'Найти музыку'}
+            <ChevronRight size={15} />
+          </button>
+        </div>
+      )}
+      {rows.map((t, i) => {
+        const active = t.id === current?.id
+        return (
+          <div key={t.id + ':' + i} className={'row ' + (active ? 'now' : '')}>
+            <button className="select" title={t.title} onClick={() => (active ? pause() : play(t, rows))}>
+              <span className="num">
+                {active && buffering ? (
+                  <LoaderCircle className="spin" size={17} />
+                ) : active && playing ? (
+                  <AudioLines size={17} />
+                ) : (
+                  i + 1
+                )}
+              </span>
+              <Cover track={t} />
+              <span className="track">
+                <b>{t.title}</b>
+                <small>
+                  {t.artist}
+                  {!t.local ? <span className="compact-provider"> · {provider(t)}</span> : null}
+                  {t.official ? ' · Проверенный профиль' : ''}
+                </small>
+              </span>
+            </button>
+            {t.lookup ? (
+              <button
+                className="origin versions-link"
+                title={'Версии · ' + t.title}
+                onClick={() => setAlternates({ track: t, song: t.lookup!, list: rows })}
+              >
+                {provider(t)} ▾
+              </button>
+            ) : (
+              <span className="origin">{provider(t)}</span>
+            )}
+            {heart(t)}
+            <button className="icon" title="В плейлист" onClick={() => open(t)}>
+              <ListPlus size={20} />
+            </button>
+            <span className="duration">
+              {t.duration ? time(t.duration) : active && duration ? time(duration) : '—'}
+            </span>
+          </div>
+        )
+      })}
+    </>
+  )
+  return (
+    <div className="app">
+      <aside>
+        <div className="brand">
+          <Orbit size={31} strokeWidth={2.2} />
+          <div>
+            ORION <em>MUSIC</em>
+          </div>
+        </div>
+        {nav('home', 'Главная', <House />)}
+        {nav('files', 'На компьютере', <FolderOpen />, songs.length)}
+        {nav('likes', 'Избранное', <Heart />, likes.length)}
+        {nav('history', 'Недавние', <Clock3 />)}
+        <div className="sub">
+          Плейлисты
+          <button className="icon" title="Создать плейлист" onClick={() => open('new')}>
+            <Plus size={19} />
+          </button>
+        </div>
+        <div className="playlists">
+          {lists.map((l) => nav(l.id, l.name, <ListMusic />, l.tracks.length))}
+          {!lists.length && (
+            <button className="nav dim" onClick={() => open('new')}>
+              <CirclePlus />
+              Создать плейлист
+            </button>
+          )}
+        </div>
+        <div className="hint">
+          <button className="appearance-button" title="Настройки" onClick={() => setPanel('settings')}>
+            <Settings2 size={19} />
+            <span>Настройки</span>
+            <i />
+          </button>
+        </div>
+      </aside>
+      <section>
+        <header>
+          <form
+            className="search"
+            onSubmit={(e) => {
+              e.preventDefault()
+              submitQuery(search)
+            }}
+          >
+            <Search size={20} />
+            <input
+              ref={focus}
+              type="search"
+              aria-label="Поиск музыки"
+              placeholder="Исполнитель, трек или альбом"
+              value={search}
+              maxLength={150}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <button title="Найти" className="icon" disabled={!search.trim()}>
+              <ArrowRight size={18} />
+            </button>
+          </form>
+          <select
+            className="source-select"
+            title="Источник музыки"
+            aria-label="Источник музыки"
+            value={onlineSource}
+            onChange={(e) => {
+              setOnlineSource(e.currentTarget.value as Mode)
+              setHits([])
+              setRefresh((n) => n + 1)
+              player.resetPreparation()
+            }}
+          >
+            <option value="auto">Авто</option>
+            <option value="youtube">YouTube</option>
+            <option value="soundcloud">SoundCloud</option>
+          </select>
+          <button className="add" onClick={pick} disabled={busy}>
+            <Plus size={18} />
+            Добавить файлы
+          </button>
+        </header>
+        <main ref={main}>
+          {view === 'home' && (
+            <div className={'hero hero-' + look.artwork}>
+              <Visual kind={look.artwork} />
+              <div className="copy">
+                <div className="kicker">
+                  <AudioLines size={17} /> ПЕРСОНАЛЬНЫЙ МИКС
+                </div>
+                <h1>Твоя волна</h1>
+                <p>
+                  {library.length || recent.length
+                    ? 'Твои любимые треки, недавние записи и музыка из чарта.'
+                    : 'Отмечай любимые треки, чтобы настроить микс.'}
+                </p>
+                <button
+                  className="cta"
+                  disabled={loading && !hasMix}
+                  onClick={() => {
+                    if (!hasMix) {
+                      pick()
+                      return
+                    }
+                    const q = mix(likes, recent, library, chartRows)
+                    play(q[0], q)
+                  }}
+                >
+                  <Play size={16} fill="currentColor" />
+                  {loading && !hasMix ? 'Загрузка…' : hasMix ? 'Слушать микс' : 'Добавить файлы'}
+                </button>
+              </div>
+            </div>
+          )}
+          {view === 'search' ? (
+            <Discovery
+              key={query + ':' + refresh}
+              query={query}
+              available={rows}
+              library={unique([...library, ...recent.filter((t) => t.cloud || t.video)])}
+              playingId={playing ? current?.id : undefined}
+              songId={playing ? current?.lookup?.id : undefined}
+              play={play}
+              hide={hide}
+              changeQuery={submitQuery}
+            >
+              {trackList}
+            </Discovery>
+          ) : (
+            trackList
+          )}
+        </main>
+      </section>
+      {(warning || now.issue) && (
+        <div className="warning" role="alert">
+          {now.issue || warning}
+          {now.issue && online && (
+            <button className="try-version" onClick={() => setPanel('network')}>
+              Подключение
+            </button>
+          )}
+          {now.issue && online && (
+            <button className="try-version" onClick={alternateSong}>
+              Версии
+            </button>
+          )}
+          {now.issue && (
+            <button className="try-version" onClick={() => play(current ?? undefined, queue)}>
+              Повторить
+            </button>
+          )}
+          <button
+            className="icon"
+            title="Закрыть"
+            onClick={() => {
+              setWarning('')
+              player.dismissIssue()
+              setNow((n) => ({ ...n, issue: undefined }))
+            }}
+          >
+            <X size={17} />
+          </button>
+        </div>
+      )}
+      <div id="youtube-deck" className={dockTop ? 'dock-top' : ''}>
+        <div className="cloud-tools">
+          <b>YouTube</b>
+          <button
+            className="icon"
+            title={dockTop ? 'Переместить вниз' : 'Переместить вверх'}
+            onClick={() => setDockTop((v) => !v)}
+          >
+            <ArrowUpDown size={16} />
+          </button>
+          <button className="try-version" onClick={alternateSong}>
+            Версии
+          </button>
+          <button className="icon" title="Остановить YouTube" onClick={() => player.stop()}>
+            <X size={17} />
+          </button>
+        </div>
+      </div>
+      <div id="cloud-decks" className={expanded && current?.cloud && !now.issue ? 'open' : ''}>
+        <div className="cloud-tools">
+          <b>SoundCloud</b>
+          <button className="try-version" onClick={alternateSong}>
+            Версии
+          </button>
+          <button className="icon" title="Свернуть" onClick={() => setExpanded(false)}>
+            <X size={17} />
+          </button>
+        </div>
+      </div>
+      <footer>
+        <div id="decks" hidden />
+        <div className="details">
+          {current ? (
+            <>
+              {online ? (
+                <button
+                  className="art-toggle"
+                  aria-expanded={expanded}
+                  title={current.cloud ? 'Плеер SoundCloud' : 'Версии трека'}
+                  onClick={showCloud}
+                >
+                  <Cover track={current} />
+                </button>
+              ) : (
+                <Cover track={current} />
+              )}
+              <span className="track">
+                <b>{current.title}</b>
+                <small title={current.artist}>
+                  {now.pendingTitle
+                    ? (now.stage || 'Загрузка…') + ' «' + now.pendingTitle + '»'
+                    : buffering && !playing
+                      ? now.stage || 'Загрузка…'
+                      : current.artist}
+                </small>
+                {now.transition ? (
+                  <small className="fading" title={now.transition}>
+                    Плавный переход
+                  </small>
+                ) : (
+                  online && (
+                    <button
+                      className="service"
+                      onClick={showCloud}
+                      title={current.cloud ? 'Открыть SoundCloud в плеере' : 'Версии трека'}
+                    >
+                      {provider(current)}
+                    </button>
+                  )
+                )}
+              </span>
+              {online && (
+                <button className="icon versions-menu" title="Версии" onClick={alternateSong}>
+                  <Ellipsis size={18} />
+                </button>
+              )}
+              {heart(current)}
+            </>
+          ) : (
+            <>
+              <span className="cover">
+                <Music2 size={20} />
+              </span>
+              <span className="track">
+                <b>Выбери трек</b>
+                <small>ORION MUSIC</small>
+              </span>
+            </>
+          )}
+        </div>
+        <div className="center">
+          <div className="controls">
+            <button className="icon" title="Предыдущий" disabled={!queue.length} onClick={() => move(-1)}>
+              <SkipBack fill="currentColor" size={19} />
+            </button>
+            <button
+              className="play"
+              title={buffering && !playing ? 'Остановить загрузку' : running ? 'Пауза' : 'Воспроизвести'}
+              onClick={pause}
+              disabled={!current && !rows.length}
+            >
+              {buffering && !playing ? (
+                <LoaderCircle size={20} className="spin" />
+              ) : playing ? (
+                <Pause fill="currentColor" size={19} />
+              ) : (
+                <Play fill="currentColor" size={18} />
+              )}
+            </button>
+            <button className="icon" title="Следующий" disabled={!queue.length} onClick={() => move(1)}>
+              <SkipForward fill="currentColor" size={19} />
+            </button>
+          </div>
+          <div className="progress">
+            <span>{time(pos)}</span>
+            <Slider label="Позиция" value={pos} max={duration} onChange={(v) => player.seek(v)} />
+            <span>{duration || !online ? time(Math.round(duration)) : '–:––'}</span>
+          </div>
+        </div>
+        <div className="volume">
+          <button
+            title="Настройка музыки"
+            className={
+              'icon sound-button ' +
+              (sound.pitch || sound.speed !== 1 || (sound.eq && sound.bands.some(Boolean)) ? 'liked' : '')
+            }
+            onClick={() => setPanel('sound')}
+          >
+            <SlidersVertical size={19} />
+          </button>
+          <button
+            title="Очередь"
+            className={'icon ' + (view === 'queue' ? 'liked' : '')}
+            onClick={() => setView('queue')}
+          >
+            <ListMusic size={21} />
+          </button>
+          <button
+            title={muted || !volume ? 'Включить звук' : 'Выключить звук'}
+            className="icon"
+            onClick={() => {
+              if (!volume) {
+                setVolume(0.6)
+                setMuted(false)
+              } else setMuted(!muted)
+            }}
+          >
+            {muted || !volume ? <VolumeX size={19} /> : <Volume2 size={19} />}
+          </button>
+          <Slider
+            label="Громкость"
+            value={muted ? 0 : volume}
+            max={1}
+            onChange={(v) => {
+              setVolume(v)
+              setMuted(false)
+            }}
+          />
+        </div>
+      </footer>
+      {alternates && (
+        <Options
+          song={alternates.song}
+          initialHits={alternates.track === current ? now.alternatives : undefined}
+          close={() => setAlternates(undefined)}
+          play={(chosen) => {
+            const { track, list } = alternates
+            const replacement =
+              (chosen.cloud || chosen.video) && track.lookup
+                ? { ...chosen, id: track.id, lookup: track.lookup }
+                : chosen
+            play(
+              replacement,
+              list.map((t) => (t === track || t.id === track.id ? replacement : t)),
+            )
+          }}
+          available={unique([...library, ...rows])}
+          hide={hide}
+        />
+      )}
+      {panel === 'look' && <Preferences look={look} setLook={setLook} close={() => setPanel(null)} />}
+      {panel === 'network' && (
+        <NetworkPanel
+          test={(t) => {
+            setPanel(null)
+            play(t, [t])
+          }}
+          setPanel={setPanel}
+          stage={buffering ? now.stage : undefined}
+          issue={now.issue}
+        />
+      )}
+      {panel === 'settings' && <Settings setPanel={setPanel} hide={hide} setHide={setHide} />}
+      {panel === 'sound' && (
+        <SoundPanel online={online} s={sound} change={setSound} setPanel={setPanel} failed={pitchError} />
+      )}
+      <dialog ref={dialog} onCancel={() => setModal(null)}>
+        <div className="heading">
+          <h2>{modal === 'new' ? 'Новый плейлист' : 'В плейлист'}</h2>
+          <button className="icon" title="Закрыть" onClick={() => setModal(null)}>
+            <X size={20} />
+          </button>
+        </div>
+        {modal && modal !== 'new' && (
+          <div className="choices">
+            {lists.map((l) => (
+              <button
+                key={l.id}
+                className="nav"
+                onClick={() =>
+                  setLists((prev) =>
+                    prev.map((p) => (p.id === l.id ? { ...p, tracks: toggle(p.tracks, modal) } : p)),
+                  )
+                }
+              >
+                <ListMusic />
+                <span>{l.name}</span>
+                {l.tracks.some((t) => t.id === modal.id) && <Check size={18} />}
+              </button>
+            ))}
+          </div>
+        )}
+        <form
+          className="create"
+          onSubmit={(e) => {
+            e.preventDefault()
+            create()
+          }}
+        >
+          <input
+            autoFocus
+            aria-label="Название плейлиста"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Название плейлиста"
+            maxLength={60}
+          />
+          <button className="cta" disabled={!name.trim()}>
+            Создать
+          </button>
+        </form>
+      </dialog>
+    </div>
+  )
+}
+createRoot(document.getElementById('root')!).render(<App />)

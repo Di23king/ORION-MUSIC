@@ -1,0 +1,465 @@
+.artist-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  background:
+    radial-gradient(ellipse at 87% -66%, hsl(var(--h) 65% 58%/0.45), transparent 70%),
+    linear-gradient(110deg, hsl(var(--h) 36% 21%), #171625 80%);
+  color: white;
+  padding: 22px 30px;
+  border-radius: 22px;
+  isolation: isolate;
+  overflow: hidden;
+}
+.artist-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  opacity: 0.38;
+  background: repeating-radial-gradient(circle at 79% 186%, #fff2 0 1px, transparent 1px 9px);
+  mask-image: linear-gradient(100deg, transparent 30%, black 79%, transparent);
+}
+.vinyl {
+  display: block;
+  width: 40px;
+  height: 40px;
+  position: relative;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, #111 0 4%, hsl(var(--h) 84% 78%) 5% 29%, transparent 30%),
+    repeating-radial-gradient(circle, #09091000 0px 2px, #ffffff1e 2.5px 3px),
+    conic-gradient(
+      from 25deg,
+      #15151a,
+      hsl(var(--h) 35% 45%),
+      #15151a 22%,
+      #08080e 46%,
+      hsl(var(--h) 20% 39%),
+      #16151e 75%,
+      #11111c
+    );
+  box-shadow:
+    inset 0 0 0 1px #ffffff1a,
+    0 3px 10px #0001;
+}
+.vinyl i {
+  position: absolute;
+  inset: 36%;
+  border-radius: 100%;
+  border: 1px solid #13132450;
+}
+.artist-card > .vinyl {
+  width: 105px;
+  height: 105px;
+  box-shadow:
+    0 10px 24px #0004,
+    0 0 0 1px #fff3;
+}
+.artist-info {
+  min-width: 0;
+}
+.artist-info h1 {
+  font-size: clamp(29px, 3.8vw, 49px);
+  line-height: 1.24;
+  letter-spacing: -0.04em;
+  margin: 4px 0 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  letter-spacing: 1.8px;
+  font-size: 10px;
+  font-weight: 650;
+  color: #fffd;
+}
+.artist-info > span,
+.similar {
+  color: #fffd;
+  font-size: 13px;
+}
+.artist-actions {
+  margin-left: auto;
+  display: grid;
+  justify-items: end;
+  gap: 5px;
+}
+.store-link,
+.similar {
+  padding: 9px 10px;
+  gap: 5px;
+  border-radius: 12px;
+}
+.artist-actions .store-link {
+  background: #ffffff18;
+  border: 1px solid #ffffff20;
+  font-weight: 550;
+  font-size: 13px;
+}
+.artist-actions button:hover {
+  background: #fff2;
+}
+.catalog-tabs,
+.suggestions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 18px 0 14px;
+}
+.catalog-tabs button {
+  font-size: 13px;
+  padding: 9px 15px;
+}
+.catalog-tabs button span {
+  font-size: 11px;
+  color: var(--dim);
+}
+.list-heading,
+.release-head,
+.source-head,
+.matches-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.list-heading {
+  margin: 19px 0 4px;
+  min-height: 31px;
+}
+.list-heading h3,
+.release-head b {
+  font-size: 19px;
+  letter-spacing: -0.35px;
+}
+.list-heading button,
+.pending button,
+.matches-title button,
+.expand,
+.listen-here {
+  color: var(--tint);
+  font-size: 13px;
+  font-weight: 500;
+  gap: 3px;
+  padding: 5px 0;
+}
+.release-head {
+  background: var(--hover);
+  padding: 11px 15px;
+  border-radius: 15px;
+  margin-bottom: 12px;
+}
+.release-head .track,
+.source-head .track {
+  flex: 1;
+}
+.release-head .store-link {
+  color: var(--tint);
+  font-size: 13px;
+}
+.pending,
+.catalog-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 5px 0 10px;
+}
+.pending {
+  font-size: 13px;
+  gap: 9px;
+  padding: 13px 0;
+}
+.catalog-row {
+  display: flex;
+  gap: 13px;
+  height: 59px;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 12px;
+}
+[data-compact='true'] .catalog-row {
+  height: 48px;
+}
+.catalog-row:hover,
+.versions button:hover {
+  background: var(--hover);
+}
+.catalog-row > span:first-child,
+.song-duration,
+.versions button > span:last-child {
+  font-size: 12px;
+  letter-spacing: 0.1px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dim);
+  width: 23px;
+  text-align: center;
+  flex-shrink: 0;
+}
+.catalog-row .vinyl {
+  width: 36px;
+  height: 36px;
+}
+.song-name {
+  flex: 1;
+  justify-content: flex-start;
+  padding: 0;
+  height: 100%;
+}
+.song-name .track {
+  min-width: 0;
+}
+.song-name:hover b,
+.from-album:hover {
+  color: var(--tint);
+}
+.song-duration {
+  width: 44px;
+  text-align: right;
+}
+.from-album {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  width: 22%;
+  color: var(--dim);
+  font-size: 12px;
+}
+.where,
+.outlets button,
+.suggestions button,
+.listen-here {
+  height: 32px;
+  padding: 0 10px;
+  background: var(--hover);
+  border-radius: 10px;
+  gap: 5px;
+  color: var(--label);
+  font-size: 12px;
+}
+.where {
+  min-width: 84px;
+  font-weight: 500;
+}
+.where.ready,
+.where:hover,
+.suggestions button:hover,
+.listen-here:hover,
+.outlets button:hover {
+  background: var(--active);
+  color: var(--tint);
+}
+.expand {
+  padding: 8px 0 8px 7px;
+}
+.album-rack {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
+  gap: 20px 15px;
+  padding: 9px 0;
+}
+.release {
+  display: grid;
+  gap: 5px;
+  text-align: left;
+  justify-content: stretch;
+  align-content: start;
+  padding: 0;
+}
+.release b {
+  font-weight: 550;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 3px;
+}
+.release:hover b {
+  color: var(--tint);
+}
+.release small {
+  color: var(--dim);
+}
+.sleeve {
+  width: 100%;
+  aspect-ratio: 1.18;
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  background: linear-gradient(140deg, hsl(var(--h) 62% 71%), hsl(calc(var(--h) + 35) 45% 28%));
+}
+.sleeve .vinyl {
+  position: absolute;
+  top: 3%;
+  left: 19%;
+  height: auto;
+  width: 98%;
+  aspect-ratio: 1;
+  box-shadow: 0 12px 23px #06061666;
+  transition: transform 0.28s;
+}
+.sleeve > span:last-child {
+  position: absolute;
+  left: 11px;
+  bottom: 9px;
+  font-size: 13px;
+  color: white;
+  font-weight: 650;
+  text-shadow: 0 0 7px #0007;
+  letter-spacing: 1.1px;
+}
+.release:hover .vinyl {
+  transform: translateX(-4px) rotate(25deg);
+}
+.listen-here {
+  margin: 14px 0;
+}
+.sources {
+  width: 540px;
+  max-height: calc(100dvh - 45px);
+  padding: 22px;
+}
+.source-head .track b {
+  font-size: 19px;
+}
+.source-head .vinyl {
+  width: 49px;
+  height: 49px;
+}
+.outlets {
+  border-block: 1px solid var(--border);
+  padding: 14px 0 16px;
+  margin: 17px 0;
+  color: var(--dim);
+}
+.outlets > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+}
+.outlets button {
+  font-size: 12px;
+  padding: 0 8px;
+}
+.matches-title h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.source-note {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--dim);
+}
+.versions {
+  max-height: 265px;
+  overflow: auto;
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+}
+.versions button {
+  width: 100%;
+  border-radius: 10px;
+  padding: 9px;
+  justify-content: flex-start;
+  gap: 12px;
+}
+.versions button > svg {
+  color: var(--tint);
+}
+.versions button .track {
+  flex: 1;
+}
+.versions button > span:last-child {
+  width: auto;
+}
+@media (max-width: 1000px) {
+  .artist-card {
+    padding: 18px 19px;
+    gap: 16px;
+  }
+  .artist-card > .vinyl {
+    width: 80px;
+    height: 80px;
+  }
+  .artist-actions .store-link,
+  .similar,
+  .artist-info > span {
+    font-size: 12px;
+  }
+  .catalog-row {
+    gap: 9px;
+  }
+  .catalog-row .vinyl {
+    width: 31px;
+    height: 31px;
+  }
+  .album-rack {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .catalog-tabs button {
+    padding: 8px 12px;
+  }
+  .volume {
+    gap: 4px;
+  }
+}
+.catalog-tabs .instant {
+  margin-left: auto;
+  background: var(--tint);
+  color: var(--on-accent);
+  border-color: transparent;
+  font-weight: 600;
+}
+.catalog-tabs .instant:hover {
+  opacity: 0.9;
+  background: var(--tint);
+  color: var(--on-accent);
+}
+.release small {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 930px) {
+  .catalog-tabs {
+    gap: 5px;
+  }
+  .catalog-tabs button {
+    font-size: 12px;
+    padding: 8px 10px;
+  }
+}
+
+.orion-artwork {
+    width: 44px;
+    height: 44px;
+    object-fit: cover;
+    border-radius: 6px;
+    flex-shrink: 0;
+}
+.sleeve .orion-artwork {
+    width: 100%;
+    height: 100%;
+    position: absolute;
+    inset: 0;
+    object-fit: cover;
+}
+.sleeve {
+    position: relative;
+    overflow: hidden;
+}
+

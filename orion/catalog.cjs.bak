@@ -1,0 +1,133 @@
+// Lookup returns text metadata for the selected release. Do not fetch samples or artwork.
+const cache = new Map()
+const pending = new Map()
+const operations = new Map([
+  ['artist', 'musicArtist'],
+  ['findAlbums', 'album'],
+  ['albums', 'album'],
+  ['top', 'song'],
+  ['album', 'song'],
+  ['songs', 'song'],
+])
+const checkId = (id) => Number.isSafeInteger(id) && id > 0
+const short = (s) => (typeof s === 'string' ? s.trim().slice(0, 200) : '')
+function catalogUrl(kind, value) {
+  const entity = operations.get(kind)
+  if (!entity) throw Error('Неизвестный тип запроса')
+  if (kind === 'artist' || kind === 'songs' || kind === 'findAlbums') {
+    if (typeof value !== 'string' || value.length > 150 || !value.trim())
+      throw Error('Проверь поисковый запрос')
+    return (
+      'https://itunes.apple.com/search?term=' +
+      encodeURIComponent(value.trim()) +
+      '&entity=' +
+      entity +
+      '&limit=' +
+      (kind === 'artist' ? 5 : 15) +
+      '&country=us'
+    )
+  }
+  if (!checkId(value)) throw Error('Некорректный ID')
+  return (
+    'https://itunes.apple.com/lookup?id=' +
+    value +
+    '&entity=' +
+    entity +
+    '&limit=' +
+    (kind === 'album' ? 200 : 50) +
+    '&country=us'
+  )
+}
+function select(kind, rows) {
+  const list = []
+  const seen = new Set()
+  for (const x of rows) {
+    if (!x || !short(x.artistName)) continue
+    let item
+    const name = short(x.artistName)
+    if (kind === 'artist' && x.wrapperType === 'artist') {
+      item = { id: x.artistId, name, genre: short(x.primaryGenreName) }
+    } else if (
+      (kind === 'albums' || kind === 'findAlbums') &&
+      x.wrapperType === 'collection' &&
+      short(x.collectionName)
+    ) {
+      item = {
+        id: x.collectionId,
+        title: short(x.collectionName),
+        artist: name,
+        count: x.trackCount || 0,
+        year: short(x.releaseDate).slice(0, 4),
+      }
+    } else if (['album', 'top', 'songs'].includes(kind) && x.kind === 'song' && short(x.trackName)) {
+      item = {
+        id: x.trackId,
+        title: short(x.trackName),
+        artist: name,
+        artistId: x.artistId,
+        album: short(x.collectionName),
+        albumId: x.collectionId,
+        number: x.trackNumber || 0,
+        disc: x.discNumber || 1,
+        duration: Math.round((x.trackTimeMillis || 0) / 1000),
+      }
+    }
+    if (!item || !checkId(item.id) || seen.has(item.id)) continue
+    seen.add(item.id)
+    list.push(item)
+  }
+  return kind === 'album' ? list.sort((a, b) => a.disc - b.disc || a.number - b.number) : list
+}
+// A general search can omit records that the artist lookup has already returned.
+function rankAlbums(query, results, discographies) {
+  const clean = (s) =>
+    s
+      .normalize('NFKC')
+      .toLowerCase()
+      .replace(/ё/g, 'е')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim()
+  const phrase = clean(query)
+  if (!phrase) return results
+  const tokens = phrase.split(' ')
+  const hits = new Map()
+  for (const album of [...results, ...discographies]) {
+    if (hits.has(album.id)) continue
+    const name = clean(album.title.replace(/ - (single|ep)$/i, ''))
+    const text = clean(album.artist) + ' ' + name
+    if (!tokens.every((term) => text.includes(term))) continue
+    const score = name === phrase || text === phrase ? 3 : name.includes(phrase) ? 2 : 1
+    hits.set(album.id, { album, score })
+  }
+  return [...hits.values()].sort((a, b) => b.score - a.score).map((hit) => hit.album)
+}
+async function getCatalog(kind, value) {
+  if (kind !== 'findAlbums') return request(kind, value)
+  const results = await request(kind, value)
+  const known = []
+  for (const entry of cache.values()) {
+    if (entry.kind === 'albums' && entry.until > Date.now()) known.push(...entry.data)
+  }
+  return rankAlbums(value, results, known)
+}
+async function request(kind, value) {
+  const url = catalogUrl(kind, value)
+  const entry = cache.get(url)
+  if (entry && entry.until > Date.now()) return entry.data
+  if (pending.has(url)) return pending.get(url)
+  const run = async () => {
+    const { net } = require('electron')
+    const r = await net.fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(13500) })
+    if (!r.ok) throw Error('Каталог временно недоступен')
+    const data = await r.json()
+    if (!Array.isArray(data.results)) throw Error('Неожиданный ответ каталога')
+    const results = select(kind, data.results)
+    if (cache.size >= 80) cache.delete(cache.keys().next().value)
+    cache.set(url, { kind, data: results, until: Date.now() + 1000 * 60 * (results.length ? 30 : 2) })
+    return results
+  }
+  const task = run().finally(() => pending.delete(url))
+  pending.set(url, task)
+  return task
+}
+module.exports = { getCatalog, catalogUrl, select, rankAlbums }

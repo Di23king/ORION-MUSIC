@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' https://www.youtube.com; frame-src https://www.youtube.com; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'"
+    />
+    <title>YouTube · ORION MUSIC</title>
+    <style>
+      body {
+        background: #12131c;
+        color: #eee;
+        font: 14px system-ui;
+      }
+      #video:not(iframe) {
+        display: grid;
+        place-items: center;
+        height: 100%;
+      }
+      html,
+      body,
+      iframe {
+        border: 0;
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="video">Подключение к YouTube…</div>
+    <script src="/youtube.js"></script>
+    <script src="https://www.youtube.com/iframe_api"></script>
+  </body>
+</html>

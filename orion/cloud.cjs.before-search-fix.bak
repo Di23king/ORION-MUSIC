@@ -1,0 +1,128 @@
+// Public metadata only. The official widget is responsible for playing the selected track.
+const clean = (s) => (typeof s === 'string' ? s.trim().slice(0, 200) : '')
+const safeId = (value) =>
+  (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) ||
+  (typeof value === 'string' && /^[1-9]\d{0,14}$/.test(value))
+function searchUrl(text, general = false) {
+  if (typeof text !== 'string' || !text.trim() || text.length > 150) throw Error('Проверь поисковый запрос')
+  return (
+    'https://m.soundcloud.com/search' + (general ? '' : '/sounds') + '?q=' + encodeURIComponent(text.trim())
+  )
+}
+function inspectCloud(html) {
+  const payload = html.match(/<script[^>]+\bid=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i)?.[1]
+  if (!payload) throw Error('Не удалось прочитать результаты SoundCloud.')
+  const entities = JSON.parse(payload)?.props?.pageProps?.initialStoreState?.entities
+  if (!entities) throw Error('Нет ответа SoundCloud.')
+  const tracks = new Map(),
+    seen = new Set()
+  const stats = { total: 0, available: 0, blocked: 0, preview: 0, embedding: 0, private: 0, incomplete: 0 }
+  for (const entry of Object.values(entities.tracks || {})) {
+    const t = entry?.data ?? entry
+    const id = String(t?.id)
+    if (seen.has(id)) continue
+    if (safeId(t?.id)) seen.add(id)
+    stats.total++
+    if (!t || (t.kind && t.kind !== 'track') || !safeId(t.id)) {
+      stats.incomplete++
+      continue
+    }
+    if (t.public === false || t.sharing === 'private' || t.secret_token || t.private === true) {
+      stats.private++
+      continue
+    }
+    if (t.policy === 'BLOCK' || t.access === 'blocked' || t.streamable === false) {
+      stats.blocked++
+      continue
+    }
+    if (
+      t.policy === 'SNIP' ||
+      t.access === 'preview' ||
+      (Number(t.duration) > 0 && Number(t.duration) + 2500 < Number(t.full_duration))
+    ) {
+      stats.preview++
+      continue
+    }
+    if (t.embeddable_by && t.embeddable_by !== 'all') {
+      stats.embedding++
+      continue
+    }
+    const userRef = typeof t.user === 'object' ? t.user?.id : t.user
+    const record = entities.users?.[userRef] ?? entities.users?.[t.user_id]
+    const user = record?.data ?? record ?? t.user
+    const artist =
+      clean(t.publisher_metadata?.artist) ||
+      clean(user?.username) ||
+      clean(t.user?.username) ||
+      clean(t.publisher_metadata?.album_artist)
+    const length = [t.duration, t.full_duration]
+      .map((v) => (typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : v))
+      .find((v) => Number.isFinite(v) && v >= 1000)
+    // Reject explicit restrictions. The official widget decides actual availability.
+    // Summary records may legitimately omit the ALLOW, public or finished fields.
+    if (
+      (t.sharing && t.sharing !== 'public') ||
+      (t.state && t.state !== 'finished') ||
+      !clean(t.title) ||
+      !length
+    ) {
+      stats.incomplete++
+      continue
+    }
+    const cover = clean(t.artwork_url) || clean(user?.avatar_url)
+    tracks.set(id, {
+      id: 'sc:' + id,
+      cloud: id,
+      title: clean(t.title),
+      artist: artist || 'SoundCloud',
+      duration: Math.round(length / 1000),
+      uploader: clean(user?.username),
+      official: user?.verified === true,
+      cover: /^https:\/\/i\d+\.sndcdn\.com\/[a-zA-Z0-9._-]+$/.test(cover) ? cover : undefined,
+    })
+    if (tracks.size >= 30) break
+  }
+  stats.available = tracks.size
+  return { hits: [...tracks.values()], stats }
+}
+const parseCloud = (html) => inspectCloud(html).hits
+
+const cache = new Map(),
+  pending = new Map()
+let generation = 0
+function clearResults() {
+  generation++
+  cache.clear()
+  pending.clear()
+}
+async function requestPage(query, general = false) {
+  const url = searchUrl(query, general)
+  const entry = cache.get(url)
+  if (entry?.until > Date.now()) return entry.page
+  if (pending.has(url)) return pending.get(url)
+  if (pending.size >= 6) throw Error('Слишком много запросов. Повтори через несколько секунд.')
+  const tag = generation
+  const task = (async () => {
+    const r = await require('electron').net.fetch(url, {
+      credentials: 'omit',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10500),
+    })
+    if (!r.ok || new URL(r.url || url).hostname !== 'm.soundcloud.com')
+      throw Error('Поиск SoundCloud недоступен.')
+    const page = inspectCloud(await r.text())
+    if (tag === generation && page.hits.length) {
+      if (cache.size >= 500) cache.delete(cache.keys().next().value)
+      cache.set(url, { page, until: Date.now() + 3600000 })
+    }
+    return page
+  })().finally(() => {
+    if (tag === generation) pending.delete(url)
+  })
+  pending.set(url, task)
+  return task
+}
+async function searchCloud(query) {
+  return (await requestPage(query)).hits
+}
+module.exports = { searchUrl, parseCloud, inspectCloud, searchCloud, requestPage, clearResults }

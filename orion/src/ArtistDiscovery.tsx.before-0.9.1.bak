@@ -1,0 +1,564 @@
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  ArrowLeft,
+  Ellipsis,
+  AudioLines,
+  ChevronDown,
+  ChevronRight,
+  Disc3,
+  LoaderCircle,
+  Music2,
+  Play,
+  X,
+} from 'lucide-react'
+import {
+  type Artist,
+  type Album,
+  type Song,
+  type Metadata,
+  closeArtist,
+  match,
+  buildMatcher,
+  normalize,
+  titleOf,
+  noDuplicates,
+} from './discovery'
+import { isAlternate, time, unique, type Track, provider } from './music'
+import { searchSources, mixResults, mode, pick as pickTrack } from './sources'
+import { fromSong, recordingQuery } from './ranking'
+import './discovery.css'
+
+function useCatalog<K extends keyof Metadata>(kind: K, value?: string | number) {
+  type Snapshot = { key: string; items: Metadata[K][]; error: boolean }
+  const [result, set] = useState<Snapshot>()
+  const key = kind + '-' + value
+  const [retry, bump] = useState(0)
+  useEffect(() => {
+    if (!value) return
+    let stale = false
+    set(undefined)
+    const request = window.orion?.metadata(kind, value) ?? Promise.reject()
+    request
+      .then((items) => {
+        if (!stale) set({ key, items, error: false })
+      })
+      .catch(() => {
+        if (!stale) set({ key, items: [], error: true })
+      })
+    return () => {
+      stale = true
+    }
+  }, [key, kind, value, retry])
+  const active = result?.key === key ? result : undefined
+  return {
+    items: active?.items || [],
+    error: !!active?.error,
+    loading: !!value && !active,
+    refresh: () => bump((n) => n + 1),
+  }
+}
+type CatalogState = { error: boolean; loading: boolean; refresh: () => void }
+function Status({ state, empty }: { state: CatalogState; empty: boolean }) {
+  if (state.loading)
+    return (
+      <div role="status" className="pending">
+        <LoaderCircle className="spin" size={17} />
+        Запрашиваем каталог…
+      </div>
+    )
+  if (state.error)
+    return (
+      <div className="pending">
+        Каталог не ответил.<button onClick={state.refresh}>Повторить</button>
+      </div>
+    )
+  if (empty) return <p className="pending">В этом разделе пока нет записей.</p>
+  return null
+}
+function vinyl(id: number) {
+  return { '--h': ((id % 311) + 20).toString() } as CSSProperties
+}
+function RecordIcon({ id, cover }: { id: number; cover?: string }) {
+  const [failed, setFailed] = useState(false)
+  useEffect(() => setFailed(false), [cover])
+  if (cover && !failed) return (
+    <img className="orion-artwork" src={cover}
+      alt="" loading="lazy"
+      onError={() => setFailed(true)} />
+  )
+  return (
+    <span aria-hidden="true" className="vinyl" style={vinyl(id)}>
+      <i />
+    </span>
+  )
+}
+type Props = {
+  query: string
+  available: Track[]
+  library: Track[]
+  playingId?: string
+  songId?: number
+  play: (t: Track, q: Track[]) => void
+  hide: boolean
+  changeQuery: (q: string) => void
+  children: ReactNode
+}
+type Tab = 'auto' | 'top' | 'albums' | 'singles' | 'orion'
+export function Options({
+  initialHits,
+  song,
+  close,
+  play,
+  available,
+  hide,
+}: {
+  initialHits?: Track[]
+  song: Song
+  close: () => void
+  play: Props['play']
+  available: Track[]
+  hide: boolean
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const [cloudHits, setCloudHits] = useState<Track[]>(initialHits || [])
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const [showAll, setShowAll] = useState(!hide)
+  const text = recordingQuery(song)
+  useEffect(() => {
+    ref.current?.showModal()
+  }, [])
+  useEffect(() => {
+    if (initialHits?.length) {
+      setCloudHits(mixResults(text, initialHits, mode()))
+      setBusy(false)
+      return
+    }
+    const controller = new AbortController()
+    const active = () => !controller.signal.aborted
+    const finish = () => {
+      if (active()) setBusy(false)
+    }
+    setBusy(true)
+    setCloudHits([])
+    setFailed(false)
+    void searchSources(text, mode(), (ts) => {
+      if (active()) setCloudHits(ts)
+    })
+      .catch(() => {
+        if (active()) setFailed(true)
+      })
+      .finally(finish)
+    return () => controller.abort()
+  }, [text, song, initialHits])
+  const exact = useMemo(() => match(song, available), [song, available])
+  const best = pickTrack(song, cloudHits, mode())
+  const words = normalize(song.title.split(' (')[0]).split(' ').filter(Boolean)
+  const relevant = (t: Track) => words.every((w) => (' ' + normalize(t.title) + ' ').includes(' ' + w + ' '))
+  const rows = unique([
+    ...(exact ? [exact] : []),
+    ...(best ? [best] : []),
+    ...cloudHits.filter(relevant),
+    ...cloudHits.filter((t) => !relevant(t)),
+  ])
+    .filter((t) => showAll || t.local || !isAlternate(t))
+    .slice(0, 16)
+  return (
+    <dialog ref={ref} className="sources" onCancel={close}>
+      <div className="source-head">
+        <RecordIcon id={song.albumId || song.id} cover={song.cover} />
+        <div className="track">
+          <b>{song.title}</b>
+          <small>
+            {song.artist}
+            {song.duration ? ' · ' + time(song.duration) : ''}
+          </small>
+        </div>
+        <button className="icon" title="Закрыть" onClick={close}>
+          <X size={19} />
+        </button>
+      </div>
+      <div className="matches-title" style={{ marginTop: 18 }}>
+        <h3>Выбери запись</h3>
+        <button aria-pressed={showAll} onClick={() => setShowAll((v) => !v)}>
+          {showAll ? 'Скрыть ремиксы' : 'Показать ремиксы'}
+        </button>
+      </div>
+      {busy && (
+        <div className="pending">
+          <LoaderCircle className="spin" size={17} />
+          Ищем записи…
+        </div>
+      )}
+      {!!initialHits?.length && (
+        <p className="source-note">Точного совпадения нет. Выбери подходящую запись вручную.</p>
+      )}
+      {failed && <p className="source-note">Онлайн-поиск сейчас недоступен.</p>}
+      {!rows.length && !busy && (
+        <p className="source-note">
+          {cloudHits.length && !showAll
+            ? 'Все версии скрыты фильтром. Нажми «Показать ремиксы».'
+            : 'Нет доступных записей для встроенного плеера.'}
+        </p>
+      )}
+      <div className="versions">
+        {rows.map((t) => (
+          <button
+            key={t.id}
+            onClick={() => {
+              close()
+              play(t, rows)
+            }}
+            title={t.title}
+          >
+            <Play size={16} fill="currentColor" />
+            <span className="track">
+              <b>{t.title}</b>
+              <small>
+                {t.uploader || t.artist} · {provider(t)}
+                {t.official ? ' · Проверенный профиль' : ''}
+              </small>
+            </span>
+            <span>{t.duration ? time(t.duration) : '—'}</span>
+          </button>
+        ))}
+      </div>
+    </dialog>
+  )
+}
+
+export function Discovery({
+  query,
+  available,
+  library,
+  playingId,
+  songId,
+  play,
+  changeQuery,
+  hide,
+  children,
+}: Props) {
+  const matches = useCatalog('artist', query)
+  const [picked, pick] = useState<Artist>()
+  const first = matches.items.find((a) => normalize(a.name) === normalize(query)) ?? matches.items[0]
+  const artist = picked ?? (first && closeArtist(first, query) ? first : undefined)
+  const discography = useCatalog('albums', artist?.id)
+  const top = useCatalog('top', artist?.id)
+
+  const [release, setRelease] = useState<Album>()
+  const tracks = useCatalog('album', release?.id)
+  const [tab, setTab] = useState<Tab>('auto')
+  const fallback = useCatalog(
+    'songs',
+    !matches.loading && !matches.error && !artist && tab === 'top' ? query : undefined,
+  )
+  const byName = useCatalog('findAlbums', !artist && tab === 'albums' ? query : undefined)
+  const albums = artist ? discography : byName
+  const [options, setOptions] = useState<Song>()
+  const [expanded, expand] = useState(false)
+  const [other, showOther] = useState(false)
+
+  const pool = useMemo(() => unique([...library, ...available]), [library, available])
+  const record = albums.items
+    .filter((a) => !artist || a.count > 3 || / - EP$/i.test(a.title))
+    .sort((a, b) => (artist ? b.year.localeCompare(a.year) : 0))
+  const singles = albums.items.filter((a) => !record.includes(a))
+  const songs = useMemo(
+    () => (release ? tracks.items : noDuplicates(artist ? top.items : fallback.items)),
+    [release, tracks.items, artist, top.items, fallback.items],
+  )
+  const matchSong = useMemo(() => buildMatcher(pool), [pool])
+  const songList = useMemo(() => {
+    const cloudPool = pool.filter((t) => t.cloud || t.video)
+    return songs.map((song) => {
+      const native = matchSong(song)
+      const cloud = pickTrack(song, cloudPool, mode())
+      const audio =
+        native ??
+        (cloud
+          ? { ...cloud, title: song.title, artist: song.artist, id: fromSong(song).id, lookup: song }
+          : fromSong(song))
+      return { song, audio }
+    })
+  }, [songs, matchSong, pool])
+  const playable = songList.map((item) => item.audio)
+  const group = release ? tracks : artist ? top : fallback
+  const isList = tab === 'albums' || tab === 'singles'
+  const catalog = tab === 'albums' ? record : singles
+  const displayTab = matches.error && !artist ? 'orion' : tab === 'auto' ? (artist ? 'top' : 'orion') : tab
+  const choose = (v: Tab) => {
+    setTab(v)
+    setRelease(undefined)
+    expand(false)
+    showOther(false)
+  }
+  const goAlbum = (a: Album) => {
+    setRelease(a)
+    expand(true)
+    document.querySelector('main')?.scrollTo(0, 0)
+  }
+  const alternatives = matches.items.filter(
+    (a) => a.id !== artist?.id && (artist || normalize(a.name).startsWith(normalize(query))),
+  )
+  return (
+    <div className="discovery">
+      {artist ? (
+        <div className="artist-card" style={vinyl(artist.id)}>
+          <RecordIcon id={artist.id} />
+          <div className="artist-info">
+            <div className="eyebrow">
+              <Disc3 size={15} />
+              ИСПОЛНИТЕЛЬ
+            </div>
+            <h1 title={artist.name}>{artist.name}</h1>
+            <span>
+              {(
+                {
+                  'Hip-Hop/Rap': 'Хип-хоп',
+                  Alternative: 'Альтернатива',
+                  Pop: 'Поп',
+                  Rock: 'Рок',
+                  Electronic: 'Электроника',
+                  Dance: 'Танцевальная музыка',
+                } as Record<string, string>
+              )[artist.genre] ||
+                artist.genre ||
+                'Музыка'}
+              {albums.items.length ? ' · Альбомы и EP — ' + record.length : ''}
+            </span>
+          </div>
+          <div className="artist-actions">
+            {alternatives.length > 0 && (
+              <button className="similar" aria-expanded={other} onClick={() => showOther((v) => !v)}>
+                Другие артисты <ChevronDown size={14} />
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="heading">
+          <h2 title={query}>«{query}»</h2>
+        </div>
+      )}
+      {matches.error && <Status state={matches} empty={false} />}
+      {(!artist || other) && alternatives.length > 0 && (
+        <div className="suggestions">
+          {alternatives.map((a) => (
+            <button
+              key={a.id}
+              onClick={() => {
+                if (normalize(a.name) === normalize(query)) {
+                  pick(a)
+                  choose('top')
+                } else changeQuery(a.name)
+              }}
+            >
+              {a.name} <ChevronRight size={14} />
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="catalog-tabs">
+        <button aria-pressed={displayTab === 'top'} disabled={matches.error} onClick={() => choose('top')}>
+          {artist ? 'Популярные' : 'Каталог'}
+        </button>
+        <button aria-pressed={tab === 'albums'} disabled={matches.error} onClick={() => choose('albums')}>
+          Альбомы
+        </button>
+        {artist && (
+          <button aria-pressed={tab === 'singles'} onClick={() => choose('singles')}>
+            Синглы
+          </button>
+        )}
+        <button aria-pressed={displayTab === 'orion'} onClick={() => choose('orion')}>
+          Все записи <span>{available.length || ''}</span>
+        </button>
+        {playable.length > 0 && displayTab !== 'orion' && (!isList || release) && (
+          <button
+            className="instant"
+            title="Запустить очередь по порядку"
+            onClick={() => play(playable[0], playable)}
+          >
+            <Play size={12} fill="currentColor" />
+            {release ? 'Слушать альбом' : 'Слушать'}
+          </button>
+        )}
+      </div>
+      {displayTab === 'orion' ? (
+        children
+      ) : matches.loading ? (
+        <Status state={matches} empty={false} />
+      ) : (
+        <>
+          {isList && !release ? (
+            <>
+              <Status state={albums} empty={!!artist && !catalog.length} />
+              {!artist && !albums.loading && !albums.error && !catalog.length && (
+                <p className="pending">
+                  По названию альбом не найден. Попробуй ввести имя исполнителя и открыть его альбомы.
+                </p>
+              )}
+              <div className="album-rack">
+                {catalog.map((a) => (
+                  <button className="release" key={a.id} onClick={() => goAlbum(a)} title={a.title}>
+                    <div className="sleeve" style={vinyl(a.id)}>
+                      <RecordIcon id={a.id} cover={a.cover} />
+                      <span>{a.year}</span>
+                    </div>
+                    <b>{titleOf(a)}</b>
+                    <small>{artist ? a.count + ' тр.' : a.artist}</small>
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : (
+            <>
+              {release ? (
+                <div className="release-head">
+                  <button className="icon" title="Назад к релизам" onClick={() => setRelease(undefined)}>
+                    <ArrowLeft size={18} />
+                  </button>
+                  <div className="track">
+                    <b>{titleOf(release)}</b>
+                    <small>
+                      {release.year ? release.year + ' · ' : ''}
+                      {release.artist}
+                    </small>
+                  </div>
+                </div>
+              ) : (
+                <div className="list-heading">
+                  <h3>{artist ? 'Популярные треки' : 'Найденные песни'}</h3>
+                  {artist && (
+                    <button onClick={() => choose('albums')}>
+                      Все альбомы <ChevronRight size={14} />
+                    </button>
+                  )}
+                </div>
+              )}
+              <Status state={group} empty={songs.length === 0} />
+              {songs.length > 0 && (
+                <div className="catalog-note">Каталог iTunes · Выбрать другую запись можно через «•••»</div>
+              )}
+              {songList.slice(0, expanded ? songList.length : 8).map(({ song, audio }, i) => (
+                <div className="catalog-row" key={song.id}>
+                  <span>{i + 1}</span>
+                  <RecordIcon id={song.albumId || song.id} cover={song.cover} />
+                  <button className="song-name" onClick={() => play(audio, playable)} title={song.title}>
+                    <span className="track">
+                      <b>{song.title}</b>
+                      <small>{song.artist}</small>
+                    </span>
+                  </button>
+                  {!release && (
+                    <button
+                      className="from-album"
+                      title={song.album}
+                      onClick={() => {
+                        const album = albums.items.find((a) => a.id === song.albumId)
+                        if (!artist) {
+                          changeQuery(song.artist.split(/,|&/)[0].trim())
+                          return
+                        }
+                        setTab(album && singles.includes(album) ? 'singles' : 'albums')
+                        goAlbum(
+                          album ?? {
+                            id: song.albumId,
+                            title: song.album,
+                            year: '',
+                            artist: song.artist,
+                            count: 0,
+                          },
+                        )
+                      }}
+                    >
+                      {artist ? song.album : 'К артисту'}
+                    </button>
+                  )}
+                  <span className="song-duration">{time(song.duration)}</span>
+                  <button
+                    className="where ready"
+                    title={'Слушать · ' + song.title}
+                    onClick={() => play(audio, playable)}
+                  >
+                    {playingId === audio.id || songId === song.id ? (
+                      <AudioLines size={14} />
+                    ) : (
+                      <Play size={12} fill="currentColor" />
+                    )}
+                    {provider(audio)}
+                  </button>
+                  <button className="icon" title={'Версии · ' + song.title} onClick={() => setOptions(song)}>
+                    <Ellipsis size={18} />
+                  </button>
+                </div>
+              ))}
+              {!release && songs.length > 8 && (
+                <button className="expand" onClick={() => expand(!expanded)}>
+                  {expanded ? 'Свернуть' : 'Все треки (' + songs.length + ')'}
+                </button>
+              )}
+            </>
+          )}
+          {!artist && !matches.loading && (
+            <button className="listen-here" onClick={() => choose('orion')}>
+              <Music2 size={16} />
+              Все найденные записи
+            </button>
+          )}
+          {artist && displayTab === 'top' && record.length > 0 && (
+            <>
+              <div className="list-heading">
+                <h3>Альбомы</h3>
+                <button onClick={() => choose('albums')}>
+                  Открыть все <ChevronRight size={15} />
+                </button>
+              </div>
+              <div className="album-rack">
+                {record.slice(0, 5).map((a) => (
+                  <button
+                    key={a.id}
+                    className="release"
+                    onClick={() => {
+                      setTab('albums')
+                      goAlbum(a)
+                    }}
+                    title={a.title}
+                  >
+                    <div className="sleeve" style={vinyl(a.id)}>
+                      <RecordIcon id={a.id} cover={a.cover} />
+                      <span>{a.year}</span>
+                    </div>
+                    <b>{titleOf(a)}</b>
+                    <small>{a.count} тр.</small>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </>
+      )}
+      {options && (
+        <Options
+          song={options}
+          close={() => setOptions(undefined)}
+          play={(track, list) => {
+            const index = songList.findIndex((entry) => entry.song.id === options.id)
+            if (index < 0) {
+              play(track, list)
+              return
+            }
+            const replacement =
+              track.cloud || track.video ? { ...track, id: fromSong(options).id, lookup: options } : track
+            play(
+              replacement,
+              playable.map((t, i) => (i === index ? replacement : t)),
+            )
+          }}
+          available={pool}
+          hide={hide}
+        />
+      )}
+    </div>
+  )
+}

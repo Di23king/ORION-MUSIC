@@ -1,0 +1,442 @@
+import { Graph, initial, type Sound } from './sound'
+import { source, type Track } from './music'
+import { CloudAudio } from './cloudAudio'
+
+type Deck = {
+  track: Track
+  el?: HTMLAudioElement
+  cloud?: CloudAudio
+  input?: MediaElementAudioSourceNode
+  gain?: GainNode
+  closed: boolean
+  waiting: boolean
+  level: number
+  error?: string
+}
+export type Now = {
+  current: Track | null
+  queue: Track[]
+  playing: boolean
+  buffering: boolean
+  pos: number
+  duration: number
+  alternatives?: Track[]
+  stage?: string
+  transition?: string
+  pendingTitle?: string
+  issue?: string
+}
+export const empty: Now = { current: null, queue: [], playing: false, buffering: false, pos: 0, duration: 0 }
+type Listener = {
+  change: (n: Now) => void
+  history: (t: Track) => void
+  warn: (message: string) => void
+  pitchError: () => void
+}
+const duration = (d: Deck) => d.cloud?.duration || (Number.isFinite(d.el?.duration) ? d.el!.duration : 0)
+const position = (d: Deck) => d.cloud?.position ?? d.el?.currentTime ?? 0
+const rate = (d: Deck) => d.el?.playbackRate || 1
+const left = (d: Deck) => (duration(d) ? Math.max(0, (duration(d) - position(d)) / rate(d)) : Infinity)
+const stopped = (d: Deck) => d.cloud?.paused ?? d.el!.paused
+const ended = (d: Deck) => d.cloud?.ended ?? d.el!.ended
+const start = (d: Deck) => (d.cloud ? d.cloud.play() : d.el!.play())
+const pause = (d: Deck) => (d.cloud ? d.cloud.pause() : d.el!.pause())
+export class Player {
+  private graph?: Graph
+  private active?: Deck
+  private outgoing?: Deck
+  private pending?: Deck
+  private prepared?: Deck
+  private list: Track[] = []
+  private config = initial
+  private volume = 0.72
+  private watch?: number
+  private ramp?: number
+  private skipped = new Set<Track>()
+  private dismissed = false
+  private events: Listener
+  constructor(events: Listener) {
+    this.events = events
+  }
+  private audio() {
+    if (!this.graph) {
+      this.graph = new Graph(this.events.pitchError)
+      this.graph.out.gain.value = this.volume
+      this.graph.configure(this.config)
+    }
+    void this.graph.ctx.resume()
+    return this.graph
+  }
+  private report() {
+    const d = this.active
+    if (!d) {
+      const p = this.pending
+      if (p && !p.closed)
+        this.events.change({
+          ...empty,
+          current: p.cloud?.track ?? p.track,
+          queue: this.list,
+          buffering: true,
+          stage: p.cloud?.stage,
+          duration: duration(p) || p.track.duration,
+        })
+      return
+    }
+    this.events.change({
+      current: d.track,
+      queue: this.list,
+      playing: !stopped(d) && !ended(d),
+      buffering: d.waiting || !!this.pending,
+      pos: position(d),
+      duration: duration(d),
+      transition: this.outgoing?.track.title,
+      pendingTitle: this.pending?.track.title,
+      stage: this.pending?.cloud?.stage ?? (d.waiting ? d.cloud?.stage : undefined),
+      issue: this.dismissed ? undefined : d.error,
+    })
+  }
+  private next(d: Deck) {
+    const index = this.list.indexOf(d.track)
+    if (index < 0) return
+    for (let i = index + 1; i < this.list.length; i++) {
+      const t = this.list[i]
+      if (!this.skipped.has(t)) return t
+    }
+  }
+  private tick() {
+    const d = this.active
+    if (!d || stopped(d) || d.waiting || ended(d)) return
+    this.report()
+    if (this.outgoing || this.pending || d.el?.seeking || position(d) < 0.15 || !duration(d)) return
+    const next = this.next(d)
+    if (!next) return
+    const remaining = left(d),
+      fade = Math.min(this.config.fade, (duration(d) / rate(d)) * 0.45)
+    if (!this.prepared) this.prepared = this.deck(next)
+    if (
+      !d.cloud?.video &&
+      !this.prepared?.cloud?.video &&
+      !this.prepared?.cloud?.preparing &&
+      fade > 0 &&
+      remaining <= fade &&
+      remaining > 0.08
+    )
+      void this.begin(next, this.list, fade, true)
+  }
+  private deck(track: Track): Deck {
+    const d: Deck = { track, level: 0, waiting: false, closed: false }
+    const update = () => {
+      if (d === this.active) this.report()
+    }
+    const finish = () => {
+      if (d.closed) return
+      if (d === this.outgoing) {
+        this.finishFade()
+        return
+      }
+      if (d !== this.active) return
+      this.finishFade()
+      if (this.pending) {
+        this.report()
+        return
+      }
+      const next = this.next(d)
+      if (next) void this.begin(next, this.list, 0, true)
+      else this.report()
+    }
+    const fail = (reason: string) => {
+      if (this.active === d) this.dismissed = false
+      d.error = reason
+      d.waiting = false
+      if (d !== this.active || d.closed) return
+      this.finishFade()
+      this.report()
+    }
+    if (!track.local) {
+      d.cloud = new CloudAudio(track, {
+        status: () => {
+          if (d === this.pending || d === this.active) this.report()
+        },
+        progress: () => {
+          if (d.waiting) {
+            d.waiting = false
+            update()
+          }
+        },
+        pause: update,
+        end: finish,
+        error: fail,
+      })
+    } else {
+      const g = this.audio()
+      const el = (d.el = new Audio())
+      el.preload = 'auto'
+      el.crossOrigin = 'anonymous'
+      d.input = g.ctx.createMediaElementSource(el)
+      d.gain = g.ctx.createGain()
+      d.gain.gain.value = 0
+      d.input.connect(d.gain).connect(g.input)
+      el.preservesPitch = true
+      el.defaultPlaybackRate = el.playbackRate = this.config.speed
+      el.onwaiting = () => {
+        d.waiting = !el.paused
+        update()
+      }
+      el.onplaying = el.onpause = () => {
+        d.waiting = false
+        update()
+      }
+      el.onloadedmetadata = update
+      el.onended = finish
+      el.onerror = () => fail('Файл недоступен. Проверь его расположение.')
+      document.getElementById('decks')?.append(el)
+      el.src = source(track)
+    }
+    return d
+  }
+  private level(d: Deck, value: number, sec = 0) {
+    d.level = value
+    if (d.cloud) {
+      d.cloud.volume(value * this.volume)
+      return
+    }
+    const p = d.gain!.gain,
+      now = this.graph!.ctx.currentTime
+    p.cancelScheduledValues(now)
+    if (!sec) p.setValueAtTime(value, now)
+    else {
+      const curve = new Float32Array(65)
+      for (let i = 0; i < curve.length; i++)
+        curve[i] = value ? Math.sin((i * Math.PI) / 128) : Math.cos((i * Math.PI) / 128)
+      p.setValueCurveAtTime(curve, now, sec)
+    }
+  }
+  private crossfade(old: Deck, next: Deck, sec: number) {
+    this.outgoing = old
+    old.cloud?.frame?.classList.remove('current')
+    if (old.el) this.level(old, 0, sec)
+    if (next.el) this.level(next, 1, sec)
+    const since = performance.now()
+    const mix = () => {
+      const f = Math.min(1, (performance.now() - since) / (sec * 1000))
+      if (old.cloud) this.level(old, Math.cos((f * Math.PI) / 2))
+      if (next.cloud) this.level(next, Math.sin((f * Math.PI) / 2))
+      if (f >= 1) {
+        this.finishFade()
+        this.report()
+      }
+    }
+    this.ramp = window.setInterval(mix, 35)
+    mix()
+  }
+  private release(d?: Deck) {
+    if (!d || d.closed) return
+    d.closed = true
+    d.cloud?.dispose()
+    const el = d.el
+    if (!el) return
+    el.onplaying = el.onpause = el.onended = el.onerror = el.onwaiting = el.onloadedmetadata = null
+    el.pause()
+    el.removeAttribute('src')
+    el.load()
+    el.remove()
+    d.input?.disconnect()
+    d.gain?.disconnect()
+  }
+  private finishFade() {
+    window.clearInterval(this.ramp)
+    if (!this.outgoing) return
+    this.release(this.outgoing)
+    this.outgoing = undefined
+    if (this.active) this.level(this.active, 1)
+  }
+  private cancelNext() {
+    this.release(this.pending)
+    this.pending = undefined
+    this.release(this.prepared)
+    this.prepared = undefined
+    this.skipped.clear()
+  }
+  configSound(s: Sound) {
+    this.config = s
+    this.graph?.configure(s)
+    for (const d of [this.active, this.pending, this.outgoing, this.prepared]) {
+      if (d?.el && d.el.playbackRate !== s.speed) d.el.defaultPlaybackRate = d.el.playbackRate = s.speed
+    }
+    if (!s.fade) this.finishFade()
+  }
+  setVolume(value: number) {
+    this.volume = value
+    this.graph?.volume(value)
+    for (const d of [this.active, this.outgoing, this.pending]) if (d?.cloud) this.level(d, d.level)
+  }
+  private async begin(track: Track, list: Track[], seconds: number, auto: boolean) {
+    if (this.watch === undefined) this.watch = window.setInterval(() => this.tick(), 115)
+    this.finishFade()
+    this.release(this.pending)
+    const ready = this.prepared
+    this.prepared = undefined
+    const d = ready && !ready.error && ready.track.id === track.id ? ready : this.deck(track)
+    if (ready !== d) this.release(ready)
+    this.pending = d
+    const old = this.active
+    if (!old || old.cloud?.video || d.cloud?.video || stopped(old) || ended(old) || seconds <= 0) {
+      this.release(old)
+      this.active = undefined
+      this.list = list
+      this.report()
+      this.level(d, 1)
+    } else this.report()
+    try {
+      d.waiting = true
+      if (d.error && !d.cloud) throw Error(d.error)
+      await start(d)
+    } catch (error) {
+      if (this.pending !== d || d.closed) return
+      this.pending = undefined
+      this.release(d)
+      const issue =
+        d.error ||
+        (d.cloud && error instanceof Error ? error.message : 'Файл не открылся. Проверь его расположение.')
+      if (auto && this.skipped.size < 3) {
+        this.skipped.add(track)
+        const next = list.slice(list.indexOf(track) + 1).find((t) => !this.skipped.has(t))
+        if (next) {
+          this.events.warn('Пропускаю «' + track.title + '». ' + issue)
+          void this.begin(next, list, seconds, true)
+          return
+        }
+      }
+      if (this.active && !stopped(this.active) && !ended(this.active)) {
+        if (auto) this.skipped.add(track)
+        this.events.warn('«' + track.title + '» · ' + issue)
+        this.report()
+      } else {
+        this.release(this.active)
+        this.active = undefined
+        this.list = list
+        this.events.change({
+          ...empty,
+          current: track,
+          queue: list,
+          duration: duration(d) || track.duration,
+          alternatives: !auto && d.cloud?.needsChoice ? d.cloud.alternatives : undefined,
+          issue,
+        })
+      }
+      return
+    }
+    if (d.closed || this.pending !== d) return
+    d.waiting = false
+    const prev = this.active
+    this.pending = undefined
+    this.active = d
+    this.dismissed = false
+    if (d.cloud) {
+      d.track = d.cloud.track
+      d.cloud.frame?.classList.add('current')
+    }
+    this.list = d.track === track ? list : list.map((t) => (t === track ? d.track : t))
+    this.skipped.clear()
+    const sec =
+      prev && !prev.cloud?.video && !d.cloud?.video && !stopped(prev) && !ended(prev)
+        ? Math.min(seconds, this.config.fade, left(prev), left(d) * 0.45)
+        : 0
+    if (prev && sec > 0.055) this.crossfade(prev, d, sec)
+    else {
+      this.release(prev)
+      this.level(d, 1)
+    }
+    this.events.warn('')
+    this.events.history(d.track)
+    this.report()
+  }
+  play(t: Track | undefined, list: Track[]) {
+    if (!t) return
+    this.events.warn('')
+    this.skipped.clear()
+    void this.begin(t, list, 0, false)
+  }
+  toggle(state: Now, rows: Track[]) {
+    if (this.pending) {
+      this.cancelNext()
+      if (!this.active) {
+        this.events.change({
+          ...state,
+          current: state.queue.find((t) => t.id === state.current?.id) ?? state.current,
+          buffering: false,
+          playing: false,
+        })
+        return
+      }
+    }
+    const d = this.active
+    if (!d || d.error) {
+      this.play(state.current || rows[0], state.current ? state.queue : rows)
+      return
+    }
+    this.finishFade()
+    if (!stopped(d) || d.waiting) {
+      pause(d)
+      d.waiting = false
+    } else {
+      if (d.el) this.audio()
+      this.events.warn('')
+      d.waiting = true
+      start(d)
+        .then(() => {
+          if (!d.closed) {
+            d.waiting = false
+            this.report()
+          }
+        })
+        .catch(() => {
+          if (!d.closed) {
+            d.waiting = false
+            this.report()
+          }
+        })
+    }
+    this.report()
+  }
+  seek(seconds: number) {
+    if (!this.active) return
+    if (this.pending || duration(this.active) - seconds > 50) this.cancelNext()
+    this.finishFade()
+    if (this.active.cloud) this.active.cloud.seek(seconds)
+    else this.active.el!.currentTime = seconds
+    this.report()
+  }
+  step(state: Now, delta: number) {
+    if (!state.queue.length) return
+    const i = state.queue.findIndex((t) => t.id === state.current?.id)
+    this.play(state.queue[(i + delta + state.queue.length) % state.queue.length], state.queue)
+  }
+  dismissIssue() {
+    this.dismissed = true
+  }
+  resetPreparation() {
+    this.release(this.prepared)
+    this.prepared = undefined
+  }
+  stop() {
+    this.cancelNext()
+    this.finishFade()
+    this.release(this.active)
+    this.active = undefined
+    this.list = []
+    this.skipped.clear()
+    this.events.warn('')
+    this.events.change(empty)
+  }
+  dispose() {
+    window.clearInterval(this.watch)
+    this.watch = undefined
+    this.cancelNext()
+    this.finishFade()
+    this.release(this.active)
+    this.active = undefined
+    void this.graph?.ctx.close()
+    this.graph = undefined
+  }
+}

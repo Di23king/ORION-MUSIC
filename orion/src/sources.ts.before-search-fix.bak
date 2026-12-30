@@ -1,0 +1,316 @@
+import type { Track, SearchInfo } from './music'
+import type { Song } from './discovery'
+import { normalize } from './discovery.ts'
+import { lookupFor, matchingSounds, rankSounds, recordingQuery } from './ranking.ts'
+import { plan, page, textSearch } from './lookup.ts'
+import { rankVideos, chooseVideo, videoSong } from './youtube.ts'
+export type Mode = 'auto' | 'youtube' | 'soundcloud'
+type Provider = Exclude<Mode, 'auto'>
+export function mode(): Mode {
+  if (!window.orion?.videos) return 'soundcloud'
+  try {
+    const v = JSON.parse(localStorage.getItem('orion1.onlineSource') || 'null')
+    if (v === 'youtube' || v === 'soundcloud') return v
+  } catch {}
+  return 'auto'
+}
+export function identify(t: Track) {
+  if (t.lookup) return t.lookup
+  if (t.video || (t.cloud && /\s+[-–—]\s+/.test(t.title))) return videoSong(t)
+  return lookupFor(t)
+}
+const key = (t: Track) => (t.video ? 'yt:' + t.video : 'sc:' + t.cloud)
+const from = (t: Track): Provider => (t.video ? 'youtube' : 'soundcloud')
+const valid = (t: Track) =>
+  t.video ? /^[\w-]{11}$/.test(t.video) : !!t.cloud && /^[1-9]\d{0,14}$/.test(t.cloud)
+export function allowed(t: Track, m: Mode) {
+  return (!t.video && !t.cloud) || m === 'auto' || from(t) === m
+}
+export function mixResults(q: string, tracks: Track[], m: Mode) {
+  const youtube = rankVideos(
+    q,
+    tracks.filter((t) => t.video),
+  )
+  const sc = rankSounds(
+    q,
+    tracks.filter((t) => t.cloud),
+  )
+  if (m === 'youtube') return youtube
+  if (m === 'soundcloud') return sc
+  const merged: Track[] = []
+  for (let i = 0; i < Math.max(youtube.length, sc.length); i++) {
+    if (sc[i]) merged.push(sc[i])
+    if (youtube[i]) merged.push(youtube[i])
+  }
+  return merged
+}
+// Publish each source independently so a stalled service never hides usable results.
+export async function searchSources(q: string, m: Mode, update: (hits: Track[]) => void) {
+  const hits: Track[] = []
+  const receive = (items: Track[]) => {
+    hits.push(...items)
+    update(mixResults(q, hits, m))
+  }
+  const tasks = []
+  if (m !== 'soundcloud') tasks.push(window.orion!.videos(q).then(receive))
+  if (m !== 'youtube') tasks.push(textSearch(q).then((result) => receive(result.hits)))
+  const settled = await Promise.allSettled(tasks)
+  if (settled.every((x) => x.status === 'rejected')) throw Error()
+  return mixResults(q, hits, m)
+}
+export function pick(song: Song, pool: Track[], m: Mode) {
+  if (m !== 'youtube') {
+    const sc = matchingSounds(
+      song,
+      pool.filter((t) => t.cloud),
+    )[0]
+    if (sc) return sc
+  }
+
+  if (m !== 'soundcloud') {
+    return chooseVideo(
+      song,
+      pool.filter((t) => t.video),
+    )
+  }
+}
+
+
+export class OnlineSources {
+  private song: Song
+  private tried = new Set<string>()
+  private jobs: { source: Provider; run: () => Promise<Track[]> }[] = []
+  private pool: Track[] = []
+  private original: Track
+  private info: SearchInfo
+  private first?: Track
+  private wanted: Mode
+  private previous?: Provider
+  private pendingSource?: Provider
+  private successes = 0
+  private failures = 0
+  constructor(track: Track, info: SearchInfo) {
+    this.song = identify(track)
+    this.original = track
+    this.info = info
+    this.wanted = track.direct ? from(track) : mode()
+    const direct = valid(track) && allowed(track, this.wanted)
+    if (direct) this.first = track
+    if (track.direct) return
+
+    if (!this.first) {
+      try {
+        const cache = JSON.parse(
+          localStorage.getItem('orion.playbackCache.v1') || '{}'
+        )
+        const saved = cache[track.id]
+
+        if (saved && Date.now() - saved.savedAt < 604800000) {
+          const candidate: Track = {
+            ...track,
+            cloud: saved.cloud,
+            video: saved.video
+          }
+
+          if (valid(candidate) && allowed(candidate, this.wanted)) {
+            this.first = candidate
+          }
+        }
+      } catch {}
+    }
+    const q = recordingQuery(this.song)
+    const sc = plan(this.song).map((request) => ({
+      source: 'soundcloud' as const,
+      run: async () => {
+        const result = await page(request)
+        info.pages.push(result.stats)
+        return result.hits
+      },
+    }))
+    const yt = [q, q.slice(0, 143) + ' audio'].map((query) => ({
+      source: 'youtube' as const,
+      run: async () => {
+        const items = rankVideos(query, await window.orion!.videos(query))
+        info.videos = (info.videos || 0) + items.length
+        return items
+      },
+    }))
+    if (this.wanted === 'youtube') this.jobs = yt
+    else if (this.wanted === 'soundcloud') this.jobs = sc
+    else this.jobs = [...sc, ...yt]
+  }
+  // Start metadata lookup for the backup while the first service is opening.
+  // Reuse the same promise if it is needed, including on slow connections.
+  async backup() {
+    if (this.wanted !== 'auto' || this.tried.size > 1) return
+    const primary = this.previous ?? this.pendingSource
+    if (primary !== 'youtube') return
+    const job = this.jobs.find((j) => j.source !== primary)
+    if (!job) return
+    const task = job.run()
+    job.run = () => task
+    try {
+      const hits = await task
+      if (job.source === 'soundcloud') return pick(this.song, hits, 'soundcloud')
+    } catch {
+      /* The regular lookup handles failed services. */
+    }
+  }
+  get alternatives() {
+    return mixResults(
+      recordingQuery(this.song),
+      this.pool.filter((t) => !this.tried.has(key(t))),
+      this.wanted,
+    )
+  }
+  get triedCount() {
+    return this.tried.size
+  }
+  get offline() {
+    return !this.successes && !!this.failures
+  }
+  get canRetry() {
+    return this.tried.size < 3 && (this.jobs.length > 0 || this.alternatives.length > 0)
+  }
+  failed() {
+    try {
+      const cache = JSON.parse(
+        localStorage.getItem('orion.playbackCache.v1') || '{}'
+      )
+      delete cache[this.original.id]
+      localStorage.setItem(
+        'orion.playbackCache.v1',
+        JSON.stringify(cache)
+      )
+    } catch {}
+
+  }
+  private take(t: Track): Track {
+    this.previous = from(t)
+    this.tried.add(key(t))
+    this.info.candidates++
+    ;(this.info.engines ??= []).push(t.video ? 'YouTube' : 'SoundCloud')
+    return t === this.original
+      ? t
+      : { ...t, id: this.original.id, artist: this.song.artist, title: this.song.title, lookup: this.song, cover: this.song.cover || this.original.cover || t.cover }
+  }
+  async next(active: () => boolean, status: (s: string) => void): Promise<Track | undefined> {
+    if (this.first) {
+      const t = this.first
+      this.first = undefined
+      return this.take(t)
+    }
+    if (!this.tried.size) {
+      const prepared = prefetched.get(
+        prefetchKey(this.original, this.wanted)
+      )
+
+      if (prepared && prepared.expires > Date.now()) {
+        const candidate = await Promise.race([
+          prepared.task,
+          new Promise<undefined>(resolve =>
+            setTimeout(() => resolve(undefined), 150)
+          )
+        ])
+
+        if (!active()) return
+        if (candidate && valid(candidate) &&
+            allowed(candidate, this.wanted)) {
+          return this.take(candidate)
+        }
+      }
+    }
+
+    const other =
+      this.previous && this.wanted === 'auto'
+        ? this.previous === 'youtube'
+          ? 'soundcloud'
+          : 'youtube'
+        : undefined
+    const choose = (provider: Mode) => pick(this.song, this.alternatives, provider)
+    if (other) {
+      this.jobs.sort((a, b) => Number(b.source === other) - Number(a.source === other))
+    }
+    const cached = choose(other || this.wanted)
+    if (cached) return this.take(cached)
+    while (active() && this.jobs.length) {
+      const job = this.jobs.shift()!
+      this.pendingSource = job.source
+      status(
+        (this.tried.size ? 'Пробуем ' : 'Поиск · ') +
+          (job.source === 'youtube' ? 'YouTube' : 'SoundCloud') +
+          '…',
+      )
+      let items: Track[]
+      try {
+        items = await job.run()
+        this.successes++
+      } catch {
+        this.failures++
+        this.jobs = this.jobs.filter((x) => x.source !== job.source)
+        continue
+      }
+      if (!active()) return
+      for (const t of items) if (valid(t) && !this.pool.some((old) => key(old) === key(t))) this.pool.push(t)
+      const match = choose(job.source)
+      if (match) return this.take(match)
+      if (this.previous === job.source && this.wanted !== "auto") {
+        this.jobs = this.jobs.filter((x) => x.source !== job.source)
+      }
+    }
+    const alt = active() && choose(this.wanted)
+    if (alt) return this.take(alt)
+  }
+}
+
+const prefetched = new Map<string, {
+  expires: number
+  task: Promise<Track | undefined>
+}>()
+
+function prefetchKey(track: Track, m: Mode) {
+  return m + ':' + track.id
+}
+
+export function prefetchSource(track: Track) {
+  if (track.local || track.direct || valid(track)) return
+
+  const m = mode()
+  const k = prefetchKey(track, m)
+  const old = prefetched.get(k)
+
+  if (old && old.expires > Date.now()) return
+
+  const song = identify(track)
+  const q = recordingQuery(song)
+
+  const task = (async (): Promise<Track | undefined> => {
+    if (m !== 'youtube') {
+      try {
+        const result = await textSearch(q)
+        const t = pick(song, result.hits.filter(valid), 'soundcloud')
+        if (t) return t
+      } catch {}
+    }
+
+    if (m !== 'soundcloud' && window.orion?.videos) {
+      try {
+        const items = await window.orion.videos(q)
+        return pick(song, items.filter(valid), 'youtube')
+      } catch {}
+    }
+
+    return undefined
+  })()
+
+  prefetched.set(k, {
+    expires: Date.now() + 300000,
+    task
+  })
+
+  while (prefetched.size > 30) {
+    const first = prefetched.keys().next().value
+    if (first === undefined) break
+    prefetched.delete(first)
+  }
+}

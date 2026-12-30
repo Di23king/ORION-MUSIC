@@ -1,0 +1,419 @@
+import type { Track } from './music'
+import { OnlineSources } from './sources.ts'
+import { recordAttempt, newInfo, emptyReason } from './lookup.ts'
+const origin = 'orion-player://embed'
+type Signals = {
+  status: () => void
+  progress: () => void
+  pause: () => void
+  end: () => void
+  error: (reason: string) => void
+}
+// One isolated provider frame per deck. Only the documented player controls cross the frame.
+export class CloudAudio {
+  track: Track
+  frame?: HTMLIFrameElement
+  ready = false
+  paused = true
+  ended = false
+  position = 0
+  duration: number
+  private sent = -1
+  private level = 0
+  private timer?: number
+  private watchdog?: number
+  private dead = false
+  private signals: Signals
+  private start?: { ok: () => void; fail: (reason: Error) => void }
+  private failure = ''
+  private wanted = false
+  private resumeAt?: number
+  stage = 'Ищем запись…'
+  private info = newInfo()
+  private resolver: OnlineSources
+  private started = false
+  private originalId: string = ""
+  private deadline?: number
+  private deferred = false
+  private reason = ''
+  private serial = 0
+  private createdAt = performance.now()
+  private requestedAt = 0
+  private mountedAt = 0
+  private readyAt = 0
+  private measured = false
+  get alternatives() {
+    return this.resolver.alternatives
+  }
+  get needsChoice() {
+    return this.info.phase === 'mismatch'
+  }
+  get video() {
+    return !!this.track.video
+  }
+  get preparing() {
+    return !this.frame
+  }
+  private get key() {
+    return this.video ? 'yt:' + this.track.video : this.track.cloud
+  }
+  private get service() {
+    return this.video ? 'YouTube' : 'SoundCloud'
+  }
+  constructor(track: Track, signals: Signals) {
+    this.originalId = track.id
+    this.track = track
+    this.duration = track.duration
+    this.signals = signals
+    this.resolver = new OnlineSources(track, this.info)
+    void this.open()
+  }
+  private status = (message: string) => {
+    this.stage = message
+    this.signals.status()
+  }
+  private async open() {
+    const seq = ++this.serial
+    const active = () => !this.dead && !this.failure && this.serial === seq
+    this.info.phase = 'search'
+    try {
+      const match = await this.resolver.next(active, this.status)
+      if (!active()) return
+      if (!match) {
+        if (this.resolver.triedCount) {
+          this.fail(this.reason || 'Не удалось открыть выбранную запись.')
+          return
+        }
+        if (this.resolver.offline) {
+          this.info.phase = 'offline'
+          this.fail('Поиск недоступен. Проверь подключение.')
+          return
+        }
+        if (this.alternatives.length) {
+          this.info.phase = 'mismatch'
+          this.fail('Записи отличаются. Выбери подходящую версию.')
+        } else {
+          const result = emptyReason(this.info.pages)
+          this.info.phase = result.phase
+          this.fail('К сожалению, этот трек сейчас недоступен для воспроизведения.')
+        }
+        return
+      }
+      this.track = match
+      this.duration = match.duration || this.duration
+      // Do not autoplay hidden or preloaded YouTube players.
+      if (this.video && !this.wanted) {
+        this.deferred = true
+        return
+      }
+      this.mount()
+    } catch {
+      if (!active()) return
+      this.info.phase = 'offline'
+      this.fail('Не удалось подготовить запись. Открой «Версии».')
+    }
+  }
+  private spare?: { frame: HTMLIFrameElement; id: string; ready: boolean; duration?: number }
+  private backupTimer?: number
+  private makeFrame(t: Track) {
+    const frame = document.createElement('iframe')
+    frame.title = (t.video ? 'YouTube' : 'SoundCloud') + ' · ' + t.title
+    frame.allow = 'autoplay; encrypted-media; fullscreen'
+    frame.src = origin + (t.video ? '/frame.html?v=' + t.video : '/sound.html?id=' + t.cloud)
+    frame.className = t.video ? 'yt-frame' : 'cloud-frame'
+    document.getElementById(t.video ? 'youtube-deck' : 'cloud-decks')!.append(frame)
+    return frame
+  }
+  private clearSpare() {
+    window.clearTimeout(this.backupTimer)
+    window.removeEventListener('message', this.spareMessage)
+    this.spare?.frame.remove()
+    this.spare = undefined
+  }
+  private spareMessage = (e: MessageEvent) => {
+    const spare = this.spare
+    if (
+      !spare ||
+      e.origin !== origin ||
+      e.source !== spare.frame.contentWindow ||
+      e.data?.orionSound !== spare.id
+    )
+      return
+    const { event, value } = e.data
+    if (event === 'error' || event === 'service') this.clearSpare()
+    else if (event === 'duration' && Number.isFinite(value) && value > 0) spare.duration = value
+    else if (event === 'ready' && !spare.ready) {
+      spare.ready = true
+      this.backupTimer = window.setTimeout(() => {
+        if (this.video && this.frame && !this.started && this.wanted && this.spare === spare)
+          this.retry('YouTube долго загружает звук.')
+      }, 4000)
+    }
+  }
+  private async prepareBackup() {
+    const seq = this.serial
+    const t = await this.resolver.backup()
+    if (
+      !t?.cloud ||
+      this.serial !== seq ||
+      this.dead ||
+      this.failure ||
+      !this.wanted ||
+      this.started ||
+      this.spare
+    )
+      return
+    if (this.frame && !this.video) return
+    // A paused SoundCloud widget may load in parallel. Never start a second audio stream.
+    window.addEventListener('message', this.spareMessage)
+    this.spare = { frame: this.makeFrame(t), id: t.cloud, ready: false }
+  }
+  private mount() {
+    this.mountedAt = performance.now()
+    this.deferred = false
+    this.info.phase = 'widget'
+    this.info.attempts++
+    this.status('Открываем ' + this.service + '…')
+    const reuse = this.spare && this.spare.id === this.track.cloud ? this.spare : undefined
+    if (reuse) this.spare = undefined
+    if (!this.video || this.resolver.triedCount > 1) this.clearSpare()
+    window.addEventListener('message', this.receive)
+    this.frame = reuse?.frame ?? this.makeFrame(this.track)
+    if (reuse?.duration) this.duration = reuse.duration
+    if (reuse?.ready) {
+      this.ready = true
+      this.begin()
+    } else {
+      this.timer = window.setTimeout(
+        () => this.retry(this.service + ' не ответил вовремя.'),
+        this.video ? 15500 : 22000,
+      )
+    }
+  }
+  private detach() {
+    window.clearTimeout(this.timer)
+    window.clearTimeout(this.watchdog)
+    window.removeEventListener('message', this.receive)
+    this.frame?.remove()
+    this.frame = undefined
+    this.ready = false
+    this.sent = -1
+  }
+  private retry(reason: string) {
+    if (this.dead || this.failure) return
+    this.resolver.failed()
+    if (this.started || !this.resolver.canRetry) {
+      this.fail(this.reason ? this.reason + ' ' + reason : reason)
+      return
+    }
+    this.reason = reason
+    window.clearTimeout(this.backupTimer)
+    this.detach()
+    this.position = 0
+    void this.open()
+  }
+  private send(action: string, value?: number) {
+    if (!this.ready || this.dead) return
+    this.frame?.contentWindow?.postMessage({ orionSound: this.key, action, value }, origin)
+  }
+  private fail(reason: string) {
+    if (this.dead || this.failure) return
+    if (this.resolver.triedCount && this.info.phase !== 'offline') this.info.phase = 'failed'
+    this.failure = reason
+    this.clearSpare()
+    window.clearTimeout(this.deadline)
+    this.pause()
+    this.detach()
+    this.start?.fail(new Error(reason))
+    this.start = undefined
+    this.signals.error(reason)
+  }
+  private begin() {
+    if (!this.ready || !this.wanted) return
+    this.send('volume', this.level)
+    if (this.resumeAt !== undefined) {
+      this.send('seek', this.resumeAt)
+      this.resumeAt = undefined
+    }
+    this.info.phase = 'audio'
+    this.status(this.service + ' · Загрузка звука…')
+    this.send('play')
+    this.watch()
+  }
+  private watch() {
+    window.clearTimeout(this.watchdog)
+    this.watchdog = window.setTimeout(
+      () => this.retry(this.service + (this.started ? ' прервал воспроизведение.' : ' не загрузил звук.')),
+      this.started ? 16000 : 11500,
+    )
+  }
+  private receive = (e: MessageEvent) => {
+    if (
+      this.dead ||
+      this.failure ||
+      e.source !== this.frame?.contentWindow ||
+      e.origin !== origin ||
+      e.data?.orionSound !== this.key
+    )
+      return
+    const { event, value } = e.data
+    if (event === 'service') {
+      this.retry('Не загрузился плеер ' + this.service + '. Проверь подключение.')
+      return
+    }
+    if (event === 'error') {
+      const code = Number(e.data.code)
+      this.retry(
+        this.video
+          ? [101, 150].includes(code)
+            ? 'Встраивание YouTube отключено.'
+            : 'Ошибка YouTube ' + (code || '') + '.'
+          : 'Эта запись SoundCloud недоступна.',
+      )
+      return
+    }
+    if (event === 'blocked' && this.video) {
+      window.clearTimeout(this.watchdog)
+      this.status('Нажми ▶ в плеере YouTube')
+      return
+    }
+    if (event === 'ready' && !this.ready) {
+      this.readyAt = performance.now()
+      window.clearTimeout(this.timer)
+      this.ready = true
+      this.send('volume', this.level)
+      this.begin()
+    }
+    if (event === 'duration' && Number.isFinite(value) && value > 0) {
+      this.duration = value
+      this.signals.status()
+    }
+    if (event === 'end') {
+      if (this.start) {
+        this.retry('Запись завершилась до начала воспроизведения.')
+        return
+      }
+      if (this.ended || (!this.wanted && this.position < this.duration - 1)) return
+      this.ended = true
+      this.paused = true
+      this.wanted = false
+      this.position = this.duration
+      window.clearTimeout(this.watchdog)
+      this.signals.end()
+    }
+    if (event === 'pause' && !this.start && !this.ended) {
+      this.paused = true
+      this.wanted = false
+      window.clearTimeout(this.watchdog)
+      this.signals.pause()
+    }
+    if (event === 'play' && !this.wanted) {
+      if (this.frame?.classList.contains('current') && (this.video || this.frame.closest('.open')))
+        this.wanted = true
+      else {
+        this.send('pause')
+        return
+      }
+    }
+    if ((event === 'progress' || event === 'seek') && Number.isFinite(value) && value >= 0) {
+      if (event === 'seek') {
+        this.position = value
+        return
+      }
+      if (!this.wanted || this.ended) return
+      // PLAY fires before the remote data arrives. Keep the outgoing deck audible until time advances.
+      if (value <= 0 || value === this.position) return
+      this.position = value
+      this.info.phase = 'playback'
+      if (!this.started) this.clearSpare()
+      if (!this.measured) {
+        this.measured = true
+        console.table({
+          provider: this.service,
+          track: this.track.title,
+          preparation_ms: Math.round(this.mountedAt - this.createdAt),
+          widget_ms: this.readyAt ? Math.round(this.readyAt - this.mountedAt) : "reused",
+          audio_ms: this.readyAt ? Math.round(performance.now() - Math.max(this.readyAt, this.requestedAt)) : "unknown",
+          total_ms: Math.round(performance.now() - this.requestedAt)
+        })
+      }
+      if (!this.started) {
+        try {
+          const cache = JSON.parse(
+            localStorage.getItem('orion.playbackCache.v1') || '{}'
+          )
+          cache[this.originalId] = {
+            cloud: this.track.cloud,
+            video: this.track.video,
+            savedAt: Date.now()
+          }
+          const entries = Object.entries(cache)
+            .sort((a: any, b: any) => b[1].savedAt - a[1].savedAt)
+            .slice(0, 1000)
+          localStorage.setItem(
+            'orion.playbackCache.v1',
+            JSON.stringify(Object.fromEntries(entries))
+          )
+        } catch {}
+      }
+      this.started = true
+      window.clearTimeout(this.deadline)
+      this.paused = false
+      this.watch()
+      this.start?.ok()
+      this.start = undefined
+      this.signals.progress()
+    }
+  }
+  play(): Promise<void> {
+    this.requestedAt = performance.now()
+    this.measured = false
+    recordAttempt(this.info)
+    if (this.failure) return Promise.reject(new Error(this.failure))
+    if (this.ended) {
+      this.resumeAt = 0
+      this.position = 0
+      this.ended = false
+    }
+    this.wanted = true
+    if (!this.started && this.resolver.triedCount < 2) void this.prepareBackup()
+    if (this.deferred) this.mount()
+    return new Promise((ok, fail) => {
+      this.start = { ok, fail }
+      this.deadline = window.setTimeout(
+        () => this.fail('Не удалось запустить трек вовремя. Попробуй другую запись.'),
+        55000,
+      )
+      this.begin()
+    })
+  }
+  pause() {
+    window.clearTimeout(this.deadline)
+    if (!this.failure && this.start) {
+      this.info.phase = 'cancelled'
+      this.start.fail(new Error('Остановлено'))
+      this.start = undefined
+    }
+    this.wanted = false
+    this.paused = true
+    window.clearTimeout(this.watchdog)
+    this.send('pause')
+  }
+  seek(seconds: number) {
+    this.position = seconds
+    if (!this.ready) this.resumeAt = seconds
+    else this.send('seek', seconds)
+  }
+  volume(value: number) {
+    this.level = value
+    if (this.sent === value) return
+    this.sent = value
+    this.send('volume', value)
+  }
+  dispose() {
+    this.pause()
+    this.dead = true
+    this.clearSpare()
+    this.detach()
+  }
+}
